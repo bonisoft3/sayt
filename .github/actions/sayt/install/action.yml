@@ -23,11 +23,18 @@ runs:
       id: cache-saytw
       uses: actions/cache@v6
       with:
+        # The mise data dir's bin/ holds mise-action's binary, which follows
+        # sayt/integrate's pin, not this key: restored stale, mise-action
+        # self-updates it through the rate-limited GitHub API. shims/ are
+        # symlinks to whichever mise created them, so they go too. An
+        # exclusion only prunes what a pattern matched, so the dir matches by
+        # children.
         path: |
           ~/.cache/sayt
           ~/Library/Caches/sayt
-          ~/.local/share/mise
-          ~/Library/Application Support/mise
+          ~/.local/share/mise/*
+          !~/.local/share/mise/bin
+          !~/.local/share/mise/shims
           ${{ env.LOCALAPPDATA }}\sayt
           ${{ env.LOCALAPPDATA }}\mise
         # actions/cache stores these relative to the workspace, so a cache

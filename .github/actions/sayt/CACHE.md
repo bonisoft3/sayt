@@ -13,7 +13,7 @@ the more it delegates to the build graph.*
 
 | action | cache stance |
 |---|---|
-| `sayt/install` | n/a — no builds, only the saytw + mise binary cache |
+| `sayt/install` | n/a — no builds, only sayt's downloads and mise's tool installs |
 | `sayt/integrate` | **assumes no cache config exists** — wires (and overwrites) cache itself |
 | `sayt/ci` | **delegates the refs to the graph's `x-bake`**, owns on/off (bayt-optional) |
 | `sayt/depot` | **assumes bayt is mandatory** |
