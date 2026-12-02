@@ -169,10 +169,17 @@ runs:
       with:
         distro-path: ${{ inputs.distro-path }}
 
-    - name: Install mise
-      uses: jdx/mise-action@v4
-      with:
-        version: 2026.12.0
+    # sayt/install already put sayt's own mise on PATH, at sayt's pin. Without
+    # a token, mise's GitHub downloads share the runner IP's anonymous rate limit.
+    - name: Install the workspace's tools
+      shell: bash
+      env:
+        JOB_TOKEN: ${{ github.token }}
+      run: |
+        export MISE_GITHUB_TOKEN="${MISE_GITHUB_TOKEN:-$JOB_TOKEN}" MISE_YES=1
+        echo "MISE_GITHUB_TOKEN=$MISE_GITHUB_TOKEN" >> "$GITHUB_ENV"
+        echo "MISE_YES=1" >> "$GITHUB_ENV"
+        mise install
 
     # Pin worktree mtimes to a fixed instant before any build, after the
     # installs so generated files are covered too, for deterministic

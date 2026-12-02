@@ -19,6 +19,8 @@ def main [] {
 	test_github_keeps_the_cache_gate
 	test_act_runs_without_remote_caches
 	test_github_passes_flags_through
+	test_integrate_brings_no_mise_of_its_own
+	test_workspace_tools_install_with_the_job_token
 
 	print "\nAll sayt/integrate action tests passed!"
 }
@@ -91,5 +93,43 @@ def test_act_runs_without_remote_caches [] {
 def test_github_passes_flags_through [] {
 	print "  GitHub passes flags through"
 	assert equal (invoke {}) ["integrate" "--with-host-env"]
+	print "    PASS"
+}
+
+# mise-action used to install a second mise under its own pin into the data
+# dir sayt/install caches; restored at another version after a bump, it ran
+# `mise self-update`, whose GitHub API calls 403 once many jobs start together.
+def test_integrate_brings_no_mise_of_its_own [] {
+	print "  integrate brings no mise of its own"
+	let root = ($env.FILE_PWD? | default (pwd))
+	let uses = (open ($root | path join $ACTION) | get runs.steps | get -o uses | compact)
+	assert equal ($uses | where {|u| $u | str contains "mise-action" }) [] $"uses: ($uses)"
+	print "    PASS"
+}
+
+# Runs "Install the workspace's tools" against a stub `mise` that prints the
+# token it sees; returns that output and what the step exported.
+def install-tools [extra: record]: nothing -> record {
+	let dir = (mktemp -d)
+	let script = (step-script "Install the workspace's tools" $dir)
+	let bin = ($dir | path join "bin")
+	mkdir $bin
+	"#!/bin/sh\necho \"$* token=$MISE_GITHUB_TOKEN yes=$MISE_YES\"\n" | save -f ($bin | path join "mise")
+	^chmod +x ($bin | path join "mise")
+	let out = ($dir | path join "github_env")
+	touch $out
+	let result = (as-case ({ JOB_TOKEN: "job", GITHUB_ENV: $out, PATH: ($env.PATH | prepend $bin) } | merge $extra) {
+		^/bin/bash $script | complete
+	})
+	let exported = (open --raw $out | lines)
+	rm -rf $dir
+	assert equal $result.exit_code 0 $result.stderr
+	{ mise: ($result.stdout | str trim), exported: $exported }
+}
+
+def test_workspace_tools_install_with_the_job_token [] {
+	print "  workspace tools install with the job token"
+	assert equal (install-tools { MISE_GITHUB_TOKEN: "" }) { mise: "install token=job yes=1", exported: ["MISE_GITHUB_TOKEN=job" "MISE_YES=1"] }
+	assert equal (install-tools { MISE_GITHUB_TOKEN: "caller" }) { mise: "install token=caller yes=1", exported: ["MISE_GITHUB_TOKEN=caller" "MISE_YES=1"] }
 	print "    PASS"
 }

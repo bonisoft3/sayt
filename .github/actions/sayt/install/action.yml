@@ -19,12 +19,19 @@ inputs:
 runs:
   using: composite
   steps:
+    # Expressions see only the env a workflow sets, never the runner's own.
+    - name: Find the Windows cache dirs
+      id: dirs
+      if: ${{ runner.os == 'Windows' }}
+      shell: bash
+      run: echo "localappdata=$LOCALAPPDATA" >> "$GITHUB_OUTPUT"
+
     - name: Cache saytw downloads
       id: cache-saytw
       uses: actions/cache@v6
       with:
-        # The mise data dir's bin/ holds mise-action's binary, which follows
-        # sayt/integrate's pin, not this key: restored stale, mise-action
+        # The mise data dir's bin/ is where a caller's mise-action puts its own
+        # mise, at a pin this key does not follow: restored stale, mise-action
         # self-updates it through the rate-limited GitHub API. shims/ are
         # symlinks to whichever mise created them, so they go too. An
         # exclusion only prunes what a pattern matched, so the dir matches by
@@ -35,8 +42,10 @@ runs:
           ~/.local/share/mise/*
           !~/.local/share/mise/bin
           !~/.local/share/mise/shims
-          ${{ env.LOCALAPPDATA }}\sayt
-          ${{ env.LOCALAPPDATA }}\mise
+          ${{ steps.dirs.outputs.localappdata }}\sayt
+          ${{ steps.dirs.outputs.localappdata }}\mise\*
+          !${{ steps.dirs.outputs.localappdata }}\mise\bin
+          !${{ steps.dirs.outputs.localappdata }}\mise\shims
         # actions/cache stores these relative to the workspace, so a cache
         # from a runner whose home sits elsewhere unpacks to no path there:
         # the workspace names the layout.
