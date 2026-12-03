@@ -1,4 +1,4 @@
-x-sayt-version: &sayt_version v0.49.6
+x-sayt-version: &sayt_version v0.49.7
 
 services:
   release-build:
