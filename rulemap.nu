@@ -1,7 +1,7 @@
 # rulemap.nu — the config-rule executor: run say.<verb>'s rules
 # exactly as the merged config defines them (platform filter, verb-
 # and rule-level args, generate's file semantics).
-use tools.nu [run-nu run-nu-named]
+use tools.nu [run-nu run-nu-named quote-env-arg tokenize-configured-args render-rule-token]
 use config.nu [load-config "path relpath"]
 
 const _self_dir = (path self | path dirname)
@@ -37,6 +37,50 @@ export def resolve-engine [config: record, verb: string]: nothing -> any {
 	let module = (cmd-module $cmd.use)
 	if not ($module | path exists) { return null }
 	{ module: $module, command: $cmd.do }
+}
+
+const _subcmd_probe = '
+let p = ($in | from json)
+let blen = ($p.base | encode utf-8 | bytes length)
+if $blen == 0 {
+	print 0
+} else {
+	let full = $"($p.base) ($p.words | str join (char space))"
+	let call = (ast --flatten $full | where { |t| ($t.shape == "shape_internalcall") and ($t.span.start < $blen) and ($t.span.end > $blen) } | get 0?)
+	if $call == null {
+		print 0
+	} else {
+		mut pos = $blen
+		mut k = 0
+		for w in $p.words {
+			$pos = $pos + 1 + ($w | encode utf-8 | bytes length)
+			$k = $k + 1
+			if $pos == $call.span.end { break }
+		}
+		print (if $pos == $call.span.end { $k } else { 0 })
+	}
+}
+'
+
+def format-cmd-args [use_stmt: string, cmd_do: string, tokens: list<record>]: nothing -> string {
+	let cand_words = (
+		$tokens
+		| take while { |t| (not $t.quoted) and ($t.val != "") and (not ($t.val | str starts-with "-")) and (not ($t.val =~ '[\s|;&()#$\[\]{}''"\\`<>]')) }
+		| get val
+	)
+	let sub_len = if ($cand_words | is-empty) {
+		0
+	} else {
+		let base_src = ($"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd_do)" | str trim --right)
+		let probe = (({base: $base_src, words: $cand_words} | to json -r) | ^$nu.current-exe --no-config-file --stdin -I ($_self_dir | path relpath $env.PWD) -c $_subcmd_probe | complete)
+		if $probe.exit_code != 0 {
+			error make {msg: ($probe.stderr | str trim)}
+		}
+		$probe.stdout | str trim | into int
+	}
+	let sub_words = ($tokens | first $sub_len | get val)
+	let rest_words = ($tokens | skip $sub_len | each { |t| render-rule-token $t })
+	[...$sub_words ...$rest_words] | str join " "
 }
 
 export def --wrapped run-rules [config: record, verb: string, ...args] {
@@ -98,40 +142,37 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 		let cmds = $rule.cmds? | default []
 		if ($cmds | is-empty) { continue }
 
-		# Verb-level args (`say.<verb>.args`) are all-or-nothing: applied
-		# only when the CLI passed nothing. Rule-level `rule.args`
-		# always apply (internal wiring).
-		let verb_args = if ($args | is-empty) and ($resolved_platform == $verb_default_platform) {
-			$verb_config.args? | default "" | str trim
-		} else { "" }
-		let rule_args = $rule.args? | default "" | str trim
-		let merged_parts = [
-			$verb_args,
-			$rule_args,
-			...($args | each { |a| if ($a | str contains ' ') { $a | to nuon } else { $a } })
-		] | where { |p| $p != "" }
-		let args = $merged_parts | str join " " | split row " " | where { |a| $a != "" }
-
 		# The rule's cmds run in order and the first failing cmd ends the
 		# rule; it returns that cmd's exit code, 0 when all pass.
 		let run_rule = {||
+			# Verb-level args (`say.<verb>.args`) are all-or-nothing: applied
+			# only when the CLI passed nothing. Rule-level `rule.args`
+			# always apply (internal wiring).
+			let verb_args = if ($args | is-empty) and ($resolved_platform == $verb_default_platform) {
+				$verb_config.args? | default "" | str trim
+			} else { "" }
+			let rule_args = $rule.args? | default "" | str trim
+			let all_tokens = [
+				...(tokenize-configured-args $verb_args)
+				...(tokenize-configured-args $rule_args)
+				...($args | each { |a| {val: ($a | into string), quoted: false} })
+			]
+			let env_args = ($all_tokens | each { |t| quote-env-arg $t.val } | str join " ")
 			if ($cmds | length) == 1 {
 				# Single cmd: passthrough args
 				let cmd = $cmds | first
 				# cmd.use paths resolve against sayt's own dir, not the caller's CWD.
-				let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use (cmd-module $cmd.use);" }
-				let args_str = ($args | each { |a| if ($a | str contains ' ') { $a | to nuon } else { $a } } | str join ' ')
+				let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use ((cmd-module $cmd.use) | to nuon);" }
+				let args_str = (format-cmd-args $use_stmt $cmd.do $all_tokens)
 				run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I ($_self_dir | path relpath $env.PWD) -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($args_str)"
 			} else {
 				# Closed steps receive args through the environment; module calls retain argv.
-				let args_str = ($args | str join ' ')
-				let module_args = ($args | each { |a| if ($a | str contains ' ') { $a | to nuon } else { $a } } | str join ' ')
 				for cmd in $cmds {
-					let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use (cmd-module $cmd.use);" }
+					let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use ((cmd-module $cmd.use) | to nuon);" }
 					let module_name = $cmd.use? | default "" | path parse | get stem
 					let invokes_module = ($module_name != "") and (($cmd.do == $module_name) or ($cmd.do | str starts-with $"($module_name) "))
-					let forwarded = if $invokes_module { $module_args } else { "" }
-					let code = (with-env { SAYT_VERB_ARGS: $args_str } {
+					let forwarded = if $invokes_module { format-cmd-args $use_stmt $cmd.do $all_tokens } else { "" }
+					let code = (with-env { SAYT_VERB_ARGS: $env_args } {
 						run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I ($_self_dir | path relpath $env.PWD) -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($forwarded)"
 					})
 					if $code != 0 { return $code }

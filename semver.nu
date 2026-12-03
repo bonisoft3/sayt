@@ -1,6 +1,8 @@
 #!/usr/bin/env nu
 use tools.nu [run-git-cliff]
 
+const _self_dir = (path self | path dirname)
+
 # Returns { root, rel, prefix } for monorepo tag detection.
 # prefix is "" at repo root, "services/tracker/" in a subdirectory.
 export def monorepo-context []: nothing -> record {
@@ -12,10 +14,26 @@ export def monorepo-context []: nothing -> record {
 	{ root: $root, rel: $rel, prefix: (if ($rel | is-not-empty) { $"($rel)/" } else { "" }) }
 }
 
+const semver_core_re = '(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?'
+
+export def tag-pattern [prefix: string]: nothing -> string {
+	let rx_prefix = ($prefix | str replace -a -r '([.\\+*?\[\]^$(){}|])' '\$1')
+	'^' + $rx_prefix + 'v' + $semver_core_re + '$'
+}
+
+def strip-prefix [tag: string, prefix: string]: nothing -> string {
+	$tag | str substring ($prefix | str length)..
+}
+
+def is-component-tag [tag: string, prefix: string]: nothing -> bool {
+	let bare = (strip-prefix $tag $prefix)
+	(not ($bare | str contains "/")) and ($bare =~ ('^v' + $semver_core_re + '$'))
+}
+
 # The release tag on HEAD under this component's prefix, or "".
 export def tag-on-head []: nothing -> string {
 	let ctx = (monorepo-context)
-	let tags = (git tag -l $"($ctx.prefix)v[0-9]*" --points-at HEAD | lines | where { $in | is-not-empty })
+	let tags = (git tag -l $"($ctx.prefix)v[0-9]*" --points-at HEAD | lines | where { |t| ($t | is-not-empty) and (is-component-tag $t $ctx.prefix) })
 	if ($tags | is-empty) { "" } else { $tags | first }
 }
 
@@ -24,26 +42,24 @@ export def tag-on-head []: nothing -> string {
 export def compute-version []: nothing -> any {
 	let ctx = (monorepo-context)
 
-	let tag_pattern = $"($ctx.prefix)v[0-9].*"
-	let existing_tags = (git tag -l $"($ctx.prefix)v*" --sort=-version:refname | lines | where { $in | is-not-empty })
+	let pattern = (tag-pattern $ctx.prefix)
+	let existing_tags = (git tag -l $"($ctx.prefix)v*" --sort=-version:refname | lines | where { |t| ($t | is-not-empty) and (is-component-tag $t $ctx.prefix) })
 
-	# First release: use initial version
 	if ($existing_tags | is-empty) {
 		let tag = $"($ctx.prefix)v0.1.0"
 		return { tag: $tag, plain_version: "v0.1.0" }
 	}
 
-	# Let git-cliff compute the bump
 	let cliff_config = if ("cliff.toml" | path exists) {
 		"cliff.toml" | path expand
 	} else {
-		$env.FILE_PWD | path join "cliff.toml"
+		$_self_dir | path join "cliff.toml"
 	}
 
 	let cliff_args = [
 		"--config" $cliff_config
 		"--repository" $ctx.root
-		"--tag-pattern" $tag_pattern
+		"--tag-pattern" $pattern
 		"--bumped-version"
 	]
 
@@ -51,17 +67,15 @@ export def compute-version []: nothing -> any {
 	if $result.exit_code != 0 { return null }
 	mut version = ($result.stdout | str trim)
 
-	# Strip prefix if git-cliff included it
 	if ($version | str starts-with $ctx.prefix) {
-		$version = ($version | str replace $ctx.prefix "")
+		$version = (strip-prefix $version $ctx.prefix)
 	}
 
 	# No conventional commits or same as latest → fall back to patch bump
-	let latest = ($existing_tags | first | str replace $ctx.prefix "")
+	let latest = (strip-prefix ($existing_tags | first) $ctx.prefix)
 	if ($version | is-empty) or ($version == $latest) {
-		let stripped = ($latest | str replace "v" "")
-		let parts = ($stripped | split row ".")
-		$version = $"v(($parts | get 0)).(($parts | get 1)).((($parts | get 2 | into int) + 1))"
+		let parts = ($latest | parse -r '^v?(?<maj>\d+)\.(?<min>\d+)\.(?<pat>\d+)' | first)
+		$version = $"v($parts.maj).($parts.min).((($parts.pat | into int) + 1))"
 		print $"No conventional commits found — patch bump to ($version)"
 	}
 
@@ -72,8 +86,11 @@ export def compute-version []: nothing -> any {
 # Wraps a plain version string into { tag, plain_version } with monorepo prefix.
 export def wrap-version [plain_version: string]: nothing -> record {
 	let ctx = (monorepo-context)
-	mut v = $plain_version
+	mut v = ($plain_version | str trim)
 	if not ($v | str starts-with "v") { $v = $"v($v)" }
+	if ($v | str contains "/") or not ($v =~ ('^v' + $semver_core_re + '$')) {
+		error make {msg: $"invalid semver version '($plain_version)' (expected v<major>.<minor>.<patch>)"}
+	}
 	{ tag: $"($ctx.prefix)($v)", plain_version: $v }
 }
 
@@ -96,13 +113,13 @@ export def resolve-version-tags []: nothing -> record {
 	let ctx = (monorepo-context)
 	if ($ctx.prefix | is-empty) { return {} }
 
-	let tags = (git tag -l $"($ctx.prefix)v*" --sort=-version:refname | lines | where { $in | is-not-empty })
+	let tags = (git tag -l $"($ctx.prefix)v*" --sort=-version:refname | lines | where { |t| ($t | is-not-empty) and (is-component-tag $t $ctx.prefix) })
 
 	if ($tags | is-empty) { return {} }
 
-	mut result = { current: ($tags | first | str replace $ctx.prefix "") }
+	mut result = { current: (strip-prefix ($tags | first) $ctx.prefix) }
 	if ($tags | length) > 1 {
-		$result = ($result | merge { previous: ($tags | get 1 | str replace $ctx.prefix "") })
+		$result = ($result | merge { previous: (strip-prefix ($tags | get 1) $ctx.prefix) })
 	}
 	$result
 }

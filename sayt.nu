@@ -28,9 +28,17 @@ def --wrapped main [
 	$env.SAYT_VERBOSITY = $level
 	if $level != "verbose" and ($env.SAYT_LOG_DIR? | is-empty) { $env.SAYT_LOG_DIR = (mktemp -d -t sayt.XXXXXX) }
 
-	let dirs = if ($directory | str starts-with "[") {
-		$directory | from json
-	} else if ($directory | str contains ",") {
+	let json_dirs = if ($directory | str starts-with "[") {
+		try {
+			let parsed = ($directory | from json)
+			if ($parsed | describe -d).type == "list" and ($parsed | all { |x| ($x | describe) == "string" }) {
+				$parsed
+			} else { null }
+		} catch { null }
+	} else { null }
+	let dirs = if $json_dirs != null {
+		$json_dirs
+	} else if (not ($directory | path exists)) and ($directory | str contains ",") {
 		$directory | split row "," | where ($it | is-not-empty)
 	} else {
 		[$directory]
@@ -49,7 +57,8 @@ def --wrapped main [
 			++ (if $quiet { ["--quiet"] } else { [] })
 		)
 		for d in $dirs {
-			run-nu $"($env.FILE_PWD)/sayt.nu" -d $d ...$flags ...$rest
+			let child_d = if ($d | str starts-with "[") or ($d | str contains ",") { [$d] | to json -r } else { $d }
+			run-nu ($env.FILE_PWD | path join "sayt.nu") -d $child_d ...$flags ...$rest
 		}
 		return
 	}
@@ -132,10 +141,10 @@ export def "main help" [
 	# module (config `do:` verbs, nops) → the wrapper help.
 	let engine = (try { rulemap resolve-engine (load-config) $subcommand } catch { null })
 	if ($engine != null) {
-		run-nu -c $"use ($engine.module); help ($engine.command)"
+		run-nu -c $"use (($engine.module | to nuon)); help ($engine.command)"
 	} else {
 		let module_name = ($env.CURRENT_FILE | path basename | path parse | get stem)
-		run-nu -c $"use ($env.CURRENT_FILE); help ($module_name) main ($subcommand)"
+		run-nu -c $"use (($env.CURRENT_FILE | to nuon)); help ($module_name) main ($subcommand)"
 	}
 }
 
@@ -185,7 +194,9 @@ def install-sayt [
 	let sayt_bin = if ($sayt_link | path exists) {
 		$sayt_link
 	} else {
-		let bins = glob ($cache_dir | path join "sayt-*") | where { |f| ($f | path parse | get extension) == "" or ($f | str ends-with ".exe") }
+		let bins = if ($cache_dir | path exists) {
+			do { cd $cache_dir; glob "sayt-*" } | where { |f| ($f | path parse | get extension) == "" or ($f | str ends-with ".exe") }
+		} else { [] }
 		if ($bins | is-empty) {
 			print -e "No sayt binary found in cache. Run saytw first to download it."
 			exit 1

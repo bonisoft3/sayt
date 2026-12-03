@@ -12,6 +12,7 @@ def main [] {
 	test_default_stops_at_first_failure
 	test_keep_going_reports_nu_error
 	test_keep_going_counts_rules_that_ran
+	test_keep_going_catches_malformed_rule_args
 	test_rules_log_their_output_below_verbose
 
 	print "\nAll keep_going tests passed!"
@@ -146,4 +147,29 @@ def test_rules_log_their_output_below_verbose [] {
 		assert ($v.stdout | str contains "chatter") $"verbose did not stream a rule: ($v)"
 		rm -rf $tmpdir
 	}
+}
+
+def test_keep_going_catches_malformed_rule_args [] {
+	print "test keep_going isolates malformed configured rule args..."
+	let tmpdir = (mktemp -d)
+	r#'say:
+  build:
+    keep_going: true
+    rulemap:
+      builtin: null
+      bad_args:
+        priority: 1
+        args: '--label="unterminated'
+        cmds:
+          - do: "print never"
+      mark:
+        priority: 2
+        cmds:
+          - do: "'x' | save marker.txt"
+'# | save ($tmpdir | path join ".say.yaml")
+	let result = (do { nu sayt.nu -d $tmpdir build } | complete)
+	assert equal $result.exit_code 1 $result.stderr
+	assert ($result.stderr | str contains "sayt: rule 'bad_args' failed") $"expected bad_args named: ($result.stderr)"
+	assert ($tmpdir | path join "marker.txt" | path exists) "later rule must still run after malformed configured args"
+	rm -rf $tmpdir
 }

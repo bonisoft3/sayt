@@ -22,6 +22,8 @@ def main [] {
 	test_compute_feat_bumps_minor
 	test_compute_fix_bumps_patch
 	test_compute_no_conventional_commits_fallback
+	test_compute_ignores_nested_subproject_tags
+	test_compute_bumps_patch_from_prerelease_tag
 	test_wrap_version_adds_prefix
 	test_wrap_version_adds_v_prefix
 	test_validate_version_passes_when_no_file
@@ -180,6 +182,31 @@ def test_compute_no_conventional_commits_fallback [] {
 	rm -rf $tmpdir
 }
 
+def test_compute_ignores_nested_subproject_tags [] {
+	print "test compute-version and resolve-version-tags ignore nested subproject tags..."
+	let tmpdir = (make-bump-repo)
+	git -C $tmpdir tag "services/tracker/v0.1.0"
+	git -C $tmpdir tag "services/tracker/v2/v9.0.0"
+	"fix" | save -f ($tmpdir | path join "services/tracker/file.txt")
+	git -C $tmpdir add .
+	git -C $tmpdir commit -m "fix: tracker bug" -q
+	let resolved = do { cd ($tmpdir | path join "services/tracker"); resolve-version-tags }
+	assert equal $resolved.current "v0.1.0"
+	assert ("previous" not-in ($resolved | columns))
+	let computed = do { cd ($tmpdir | path join "services/tracker"); compute-version }
+	assert equal $computed.plain_version "v0.1.1"
+	rm -rf $tmpdir
+}
+
+def test_compute_bumps_patch_from_prerelease_tag [] {
+	print "test compute-version patch fallback handles pre-release tags..."
+	let tmpdir = (make-bump-repo)
+	git -C $tmpdir tag "services/tracker/v1.2.3-rc.1"
+	let computed = do { cd ($tmpdir | path join "services/tracker"); compute-version }
+	assert equal $computed.plain_version "v1.2.4"
+	rm -rf $tmpdir
+}
+
 def test_wrap_version_adds_prefix [] {
 	print "test wrap-version adds monorepo prefix..."
 	let tmpdir = (make-bump-repo)
@@ -194,6 +221,11 @@ def test_wrap_version_adds_v_prefix [] {
 	let tmpdir = (make-bump-repo)
 	let result = do { cd ($tmpdir | path join "services/tracker"); wrap-version "1.0.0" }
 	assert ($result.plain_version == "v1.0.0") $"expected v1.0.0, got ($result.plain_version)"
+	let pre = do { cd ($tmpdir | path join "services/tracker"); wrap-version "1.2.3-rc.1+build.4" }
+	assert equal $pre.plain_version "v1.2.3-rc.1+build.4"
+	for bad in ["1.2" "v1.2" "1.2.3oops" "01.2.3" "1.2.3-01" "sub/1.0.0" "abc"] {
+		assert error { do { cd ($tmpdir | path join "services/tracker"); wrap-version $bad } }
+	}
 	rm -rf $tmpdir
 }
 

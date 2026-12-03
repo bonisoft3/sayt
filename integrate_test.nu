@@ -1,5 +1,22 @@
 use std/assert
-use integrate.nu [resolve-plan strip-bake-flags wants-session exports-cache target-batches]
+use integrate.nu [resolve-plan strip-bake-flags wants-session exports-cache target-batches parse-targets validate-targets]
+
+def test_parse_targets_drops_empty_segments [] {
+	assert error { parse-targets "" }
+	assert error { parse-targets "," }
+	assert error { parse-targets ",,," }
+	assert equal (parse-targets "integrate") ["integrate"]
+	assert equal (parse-targets "a,b,") ["a" "b"]
+	assert equal (parse-targets ",a,,b,") ["a" "b"]
+}
+
+def test_validate_targets_rejects_multi_target_up [] {
+	assert error { validate-targets (resolve-plan {}) [a b] }
+	assert error { validate-targets (resolve-plan {bake: true}) [a b] }
+	assert error { validate-targets (resolve-plan {depot: true}) [a b] }
+	validate-targets (resolve-plan {bake: true, no_up: true}) [a b]
+	validate-targets (resolve-plan {bake: true}) [a]
+}
 
 def test_target_batches_bound_parallel_stacks_without_dropping_targets [] {
 	assert equal (target-batches [a b c d e] 2) [[a b] [c d] [e]]
@@ -107,6 +124,8 @@ def test_only_ci_or_a_depot_token_exports_cache [] {
 }
 
 def main [] {
+	test_parse_targets_drops_empty_segments
+	test_validate_targets_rejects_multi_target_up
 	test_target_batches_bound_parallel_stacks_without_dropping_targets
 	test_default_is_compose_up
 	test_bake_defaults_to_up

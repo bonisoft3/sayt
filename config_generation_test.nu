@@ -66,6 +66,34 @@ say: verify: keep_going: false
 	let legacy = invoke $fixture
 	assert equal $legacy.exit_code 0 $legacy.stderr
 	assert ($legacy.stdout | str contains "AUTHORED_VERIFY") $legacy.stdout
+
+	# Go's YAML emitter writes hex strings matching `^[0-9]+e[0-9]+$` (> f64::MAX)
+	# unquoted, which `from yaml` parsed as float `inf` or rejected as map keys.
+	'say:
+  lint:
+    rulemap:
+      hex:
+        data:
+          "4512e350": "4512e350"
+' | save -f ($fixture | path join ".say.yaml")
+	let hex_cfg = (do {
+		cd $fixture
+		^nu -c $"use (($source | path join 'config.nu') | to nuon) [load-config]; load-config --config .say.yaml | get say.lint.rules | where name == hex | first | get data | to json --raw"
+	} | complete)
+	assert equal $hex_cfg.exit_code 0 $hex_cfg.stderr
+	assert equal ($hex_cfg.stdout | from json | get "4512e350") "4512e350"
+
+	# A literal `--config` / `SAYT_CONFIG` path inside `[locale]` must not be fed to `glob`.
+	let bracket_dir = ($fixture | path join "[locale]")
+	mkdir $bracket_dir
+	{say: {verify: {do: "print BRACKET_CONFIG"}}} | to yaml | save ($bracket_dir | path join "checks.yaml")
+	let bracket_cfg = (do {
+		cd $fixture
+		^nu -c $"use (($source | path join 'config.nu') | to nuon) [load-config]; load-config --config '[locale]/checks.yaml' | to json --raw"
+	} | complete)
+	assert equal $bracket_cfg.exit_code 0 $bracket_cfg.stderr
+	assert equal ($bracket_cfg.stdout | from json | get say.verify.do) "print BRACKET_CONFIG"
+
 	rm -rf $fixture
 	print "config_generation_test: generated configuration requires explicit glue and selectors stay isolated"
 }

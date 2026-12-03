@@ -15,6 +15,8 @@ def main [] {
 	test_help_does_not_show_task_flag
 	test_output_flags_reach_nested_processes
 	test_multi_directory_flag
+	test_bracket_and_comma_directories
+	test_install_from_bracketed_cache_dir
 
 	print "\nAll flags tests passed!"
 }
@@ -92,5 +94,36 @@ def test_multi_directory_flag [] {
 	let global_only = (do { nu sayt.nu -d $csv_dirs -q --global } | complete)
 	assert ($global_only.exit_code != 0) "expected --global to be forwarded and rejected without --install"
 	assert ($global_only.stderr | str contains "--global requires --install")
+	rm -rf $root
+}
+
+def test_bracket_and_comma_directories [] {
+	print "test -d handles [locale] and comma-containing directory names..."
+	let root = (mktemp -d -t sayt-bracket-d.XXXXXX)
+	let d_bracket = ($root | path join "[locale]")
+	let d_comma = ($root | path join "a,b")
+	mkdir $d_bracket $d_comma
+	"print BRACKET\n" | save -f ($d_bracket | path join "probe.nu")
+	"print COMMA\n" | save -f ($d_comma | path join "probe.nu")
+	let single_b = (nu sayt.nu -d $d_bracket -q --script ./probe.nu | str trim)
+	assert equal $single_b "BRACKET"
+	let single_c = (nu sayt.nu -d $d_comma -q --script ./probe.nu | str trim)
+	assert equal $single_c "COMMA"
+	let both = (nu sayt.nu -d ([$d_bracket $d_comma] | to json -r) -q --script ./probe.nu | lines)
+	assert equal $both ["BRACKET" "COMMA"]
+	rm -rf $root
+}
+
+def test_install_from_bracketed_cache_dir [] {
+	if $nu.os-info.name == "windows" { return }
+	print "test --install locates sayt-* binary inside bracketed XDG_CACHE_HOME..."
+	let root = (mktemp -d -t sayt-install.XXXXXX)
+	let xdg = ($root | path join "[cache]")
+	let home = ($root | path join "home")
+	mkdir ($xdg | path join "sayt") $home
+	"bin" | save ($xdg | path join "sayt" "sayt-macos-arm64")
+	let r = (with-env {XDG_CACHE_HOME: $xdg, HOME: $home} { do { nu sayt.nu --install } | complete })
+	assert equal $r.exit_code 0 $r.stderr
+	assert (($home | path join ".local" "bin" "sayt") | path exists)
 	rm -rf $root
 }

@@ -221,19 +221,60 @@ def test_lint_script_override [] {
 def test_multi_cmd_passes_args_as_env [] {
 	print "test multi-cmd rule passes args via SAYT_VERB_ARGS env..."
 	let tmpdir = (mktemp -d)
-	'say:
+	let sink = ($tmpdir | path join "sink.nu")
+	$"say:
   verify:
     rulemap:
       custom:
         priority: -1
         stop: true
         cmds:
-          - do: "print CMD1"
-          - do: "print $env.SAYT_VERB_ARGS"
-' | save ($tmpdir | path join ".say.yaml")
-	let result = (do { nu sayt.nu -d $tmpdir verify --my-arg value } | complete)
-	assert ($result.exit_code == 0) $"verify should exit 0, got: ($result.exit_code) ($result.stderr)"
-	assert ($result.stdout | str contains "CMD1") $"expected CMD1, got: ($result.stdout)"
-	assert ($result.stdout | str contains "--my-arg value") $"expected args in SAYT_VERB_ARGS, got: ($result.stdout)"
+          - do: \"print CMD1\"
+          - do: 'use tools.nu [split-env-args]; print \({raw: $env.SAYT_VERB_ARGS, parsed: \(split-env-args $env.SAYT_VERB_ARGS\)} | to json -r\)'
+          - use: ($sink | to json -r)
+            do: \"sink\"
+" | save ($tmpdir | path join ".say.yaml")
+	'export def --wrapped main [...xs] { print ({dispatched: $xs} | to json -r) }' | save $sink
+	let simple = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify --my-arg value } | complete)
+	assert equal $simple.exit_code 0 $simple.stderr
+	let simple_lines = ($simple.stdout | lines)
+	assert equal $simple_lines.0 "CMD1"
+	assert equal ($simple_lines.1 | from json) {raw: "--my-arg value", parsed: ["--my-arg" "value"]}
+	assert equal ($simple_lines.2 | from json) {dispatched: ["--my-arg" "value"]}
+
+	let one_spaced = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify "a b" } | complete | get stdout | lines | get 1 | from json)
+	let two_plain = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify a b } | complete | get stdout | lines | get 1 | from json)
+	assert ($one_spaced.raw != $two_plain.raw) $"single 'a b' and two 'a' 'b' must stay distinct: ($one_spaced.raw)"
+	assert equal $one_spaced.parsed ["a b"]
+	assert equal $two_plain.parsed ["a" "b"]
+
+	let tricky = ["a b" "" "a\"b" "x\\y" "hello   world" "--my-arg" "value"]
+	let full = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify ...$tricky } | complete)
+	assert equal $full.exit_code 0 $full.stderr
+	let full_lines = ($full.stdout | lines)
+	assert equal (($full_lines.1 | from json).parsed) $tricky
+	assert equal (($full_lines.2 | from json).dispatched) $tricky
+
+	# Configured verb/rule args with double- and single-quoted spaces must decode
+	# identically in SAYT_VERB_ARGS and in module dispatch, including subcommands.
+	'export def --wrapped check [...xs] { print ({dispatched: $xs} | to json -r) }' | save -f $sink
+	$"say:
+  verify:
+    args: 'check --verb-opt=\"two words\"'
+    rulemap:
+      custom:
+        priority: -1
+        stop: true
+        args: \"--rule-opt 'three separate words'\"
+        cmds:
+          - do: 'use tools.nu [split-env-args]; print \({parsed: \(split-env-args $env.SAYT_VERB_ARGS\)} | to json -r\)'
+          - use: ($sink | to json -r)
+            do: \"sink\"
+" | save -f ($tmpdir | path join ".say.yaml")
+	let cfg_default = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify } | complete)
 	rm -rf $tmpdir
+	assert equal $cfg_default.exit_code 0 $cfg_default.stderr
+	let cfg_lines = ($cfg_default.stdout | lines)
+	assert equal (($cfg_lines.0 | from json).parsed) ["check" "--verb-opt=two words" "--rule-opt" "three separate words"]
+	assert equal (($cfg_lines.1 | from json).dispatched) ["--verb-opt=two words" "--rule-opt" "three separate words"]
 }

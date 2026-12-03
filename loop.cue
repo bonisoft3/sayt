@@ -117,8 +117,8 @@ import (
 									// --clean wipes its dist between runs.
 									cmds: list.Concat([
 										[for d in c.cmds {do: d}],
-										[{do: "if ($env.SAY_RELEASE_ARGS_SNAPSHOT? | is-empty) { release --skip=validate --clean } else { release --snapshot --skip=validate --clean }", use: "./release.nu"}],
-										[for p in c.publish {do: "if ($env.SAY_RELEASE_ARGS_SNAPSHOT? | is-empty) { \(p) }"}],
+										[{do: "if ($env.SAY_RELEASE_ARGS_SNAPSHOT? | default \"\") in [\"\" \"false\" \"0\"] { release --skip=validate --clean } else { release --snapshot --skip=validate --clean }", use: "./release.nu"}],
+										[for p in c.publish {do: "if ($env.SAY_RELEASE_ARGS_SNAPSHOT? | default \"\") in [\"\" \"false\" \"0\"] { \(p) }"}],
 									])
 								}
 							}

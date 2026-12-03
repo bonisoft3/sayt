@@ -1,5 +1,5 @@
 use std/assert
-use docker-bridge.nu [parse-gateway-ip, loopback-addr, resolve-bridge-ip, parse-buildx-name, bounded-slug, cache-scope, cache_scope_max, transported-builder, instance-for-sandbox]
+use docker-bridge.nu [parse-gateway-ip, loopback-addr, resolve-bridge-ip, parse-buildx-name, bounded-slug, cache-scope, cache_scope_max, transported-builder, instance-for-sandbox, to-env-file]
 use tools.nu [is-secret-key]
 
 # Verbatim /etc/hosts from the probe container (see gateway-ip). The shape is
@@ -118,6 +118,9 @@ def test_a_builder_travels_only_with_its_instance [] {
 def test_a_daemon_hosted_builder_is_reached_through_the_bridge [] {
 	let raw = '{"Name":"b","Driver":"docker-container","Nodes":[{"Name":"b0","Endpoint":"unix:///var/run/docker.sock"}],"Dynamic":false}'
 	assert equal (instance-for-sandbox $raw "tcp://10.0.0.1:2375" | from json | get Nodes.0.Endpoint) "tcp://10.0.0.1:2375"
+	# Pretty-printed JSON and `$` in docker_host must not fail regex matching or expand capture groups.
+	let pretty = "{\n  \"Name\": \"b\",\n  \"Driver\": \"docker-container\",\n  \"Nodes\": [{\n    \"Name\": \"b0\",\n    \"Endpoint\": \"unix:///var/run/docker.sock\"\n  }]\n}"
+	assert equal (instance-for-sandbox $pretty "ssh://u$1@10.0.0.1" | from json | get Nodes.0.Endpoint) "ssh://u$1@10.0.0.1"
 }
 
 # Regression: pointed at the bridge, a nested bake on the ARC fleet's shared
@@ -172,6 +175,40 @@ def test_bounded_slug_caps_exactly_and_is_stable [] {
 	assert ((bounded-slug $"($long)a" 64) != (bounded-slug $"($long)b" 64))
 }
 
+# `$max <= 9` previously indexed `0..($max - 10)` (negative wrap-around in nu),
+# and byte-indexed `str substring` sliced mid-codepoint into 3-byte U+FFFD over cap.
+def test_bounded_slug_handles_tiny_bounds_and_multibyte_utf8 [] {
+	assert error { bounded-slug "abc" (-1) }
+	for m in 0..12 {
+		let out = (bounded-slug "abcdefghijklmnop" $m)
+		assert (($out | str length) <= $m) $"max=($m) exceeded: ($out)"
+	}
+	for s in [(1..40 | each { "é" } | str join "") (1..20 | each { "🎉" } | str join "") "a🎉béc🎉d🎉e🎉f"] {
+		for m in [0 5 9 10 11 12 15 64] {
+			let out = (bounded-slug $s $m)
+			assert (($out | str length) <= $m) $"utf8 max=($m) exceeded: ($out)"
+			assert not ($out | str contains (char -u fffd)) $"utf8 sliced mid-codepoint at max=($m): ($out)"
+		}
+	}
+}
+
+# JSON values (e.g. kubeconfig cluster/user names) and plain env vars can carry
+# `'`; unescaped single-quote wrapping broke POSIX `. /run/secrets/host.env`.
+def test_to_env_file_escapes_single_quotes_for_posix_sh [] {
+	let kube = ({clusters: [{name: "dev's-cluster"}]} | to json)
+	let env_blob = (to-env-file {KUBECONFIG_DATA: $kube, NOTE: "it's $HOME `ok`", EMPTY: ""})
+	assert not ($env_blob | str contains "EMPTY=")
+	assert ($env_blob | str contains "'\\''") $env_blob
+	if $nu.os-info.name != "windows" {
+		let env_file = (mktemp)
+		$env_blob | save -f $env_file
+		let sourced = (^/bin/sh -c '. "$1"; printf "%s\n%s\n" "$KUBECONFIG_DATA" "$NOTE"' sh $env_file | lines)
+		rm -f $env_file
+		assert equal ($sourced.0 | from json | get clusters.0.name) "dev's-cluster"
+		assert equal $sourced.1 "it's $HOME `ok`"
+	}
+}
+
 def test_cache_scope_respects_the_ceiling [] {
 	for branch in $pathological_branches {
 		for engine in $pathological_engines {
@@ -216,6 +253,8 @@ def main [] {
 	test_is_secret_key
 	test_bounded_slug_is_identity_when_it_fits
 	test_bounded_slug_caps_exactly_and_is_stable
+	test_bounded_slug_handles_tiny_bounds_and_multibyte_utf8
+	test_to_env_file_escapes_single_quotes_for_posix_sh
 	test_cache_scope_respects_the_ceiling
 	test_trunk_scope_equals_its_fallback
 

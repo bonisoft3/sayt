@@ -642,7 +642,7 @@ and `docker buildx` work without privileged mode or a host socket mount. Use the
 This gives you a fully hermetic CI where the build, test, and integration
 steps all happen within a single reproducible container image. You can even run it locally with `sayt integrate --bake --target ci` (or `--depot` to route the inner bake through depot.dev remote builders) or with even more fidelity as `act -j ci` if you configure it as a github workflow job named ci and install the act local runner.
 
-`--target` accepts a comma-separated list (`sayt integrate --bake --target ci,integrate`), which lets you sidestep buildkit's 4MB gRPC cap by splitting one oversized bake graph into several. Multi-target is only supported with a bake build.
+`--target` accepts a comma-separated list (`sayt integrate --bake --no-up --target ci,integrate`), which lets you sidestep buildkit's 4MB gRPC cap by splitting one oversized bake graph into several. Multi-target is only supported with a bake build and `--no-up`.
 
 ### `sayt integrate` flags
 
@@ -654,7 +654,7 @@ The build axis is single-valued — the flags conflict with each other:
 | `--depot` | build | same outer `docker buildx bake`, but `DEPOT_*` in the session routes the inner bake to `depot bake` (needs `DEPOT_PROJECT_ID`) |
 | `--no-build` | build | skip the build; `compose up --no-build` (images must pre-exist) |
 | `--no-up` | run | stop after the build. `--bake --no-up` is the *envelope*: the test runs inside the bake `RUN` and bake's exit code is the verdict |
-| `--target <t,…>` | run | compose services / bake targets to run (multi-target needs a bake build) |
+| `--target <t,…>` | run | compose services / bake targets to run (multi-target needs a bake build and `--no-up`) |
 | `--with-docker` | capability | a build `RUN` gets the host daemon over the docker bridge (socat tcp) |
 | `--with-buildx` | capability | inject the host buildx builder into a build `RUN` (implies `--with-docker`) |
 | `--with-kube` | capability | collect the host kubeconfig into the sandbox (`KUBECONFIG_DATA`) |

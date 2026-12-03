@@ -62,7 +62,14 @@ export def --wrapped run-live [cmd, ...args] {
 # flags (a `--name`, say) stay its own.
 export def run-named [name: string, cmd, args: list]: nothing -> int {
 	if (verbosity) == "verbose" {
-		try { ^$cmd ...$args; 0 } catch { |err| $err.exit_code }
+		try { ^$cmd ...$args; 0 } catch { |err|
+			if $err.exit_code? != null {
+				$err.exit_code
+			} else {
+				print -e --raw ($err.rendered? | default $"($err.msg)\n")
+				127
+			}
+		}
 	} else {
 		run-logged $name $cmd $args
 	}
@@ -112,12 +119,23 @@ def run-logged [name: string, cmd, args: list]: nothing -> int {
 	let log = (mktemp -p $dir --suffix .log $"($cmd | path basename).XXXXXX")
 	let started = (date now)
 	let elapsed = {|| (date now) - $started | format duration sec | str replace -r '\.\d+' '' }
-	let every = ($env.SAYT_HEARTBEAT_SECS? | default "60" | into int | into duration --unit sec)
+	let hb = ($env.SAYT_HEARTBEAT_SECS? | default "" | into string | str trim)
+	let every = ((if ($hb | is-empty) { "60" } else { $hb }) | into int | into duration --unit sec)
 	let beat = if $normal {
 		job spawn { loop { sleep $every; print -e $"… ($name) still running \((do $elapsed), log: ($log)\)" } }
 	}
-	let code = (try { ^$cmd ...$args o+e> $log; 0 } catch { |err| $err.exit_code })
+	let outcome = try {
+		^$cmd ...$args o+e> $log
+		{code: 0, msg: null}
+	} catch { |err|
+		{
+			code: ($err.exit_code? | default 127)
+			msg: (if $err.exit_code? == null { $err.rendered? | default $"($err.msg)\n" } else { null })
+		}
+	}
 	if $beat != null { job kill $beat }
+	if $outcome.msg != null { $outcome.msg | save --append $log }
+	let code = $outcome.code
 	if $code != 0 {
 		open --raw $log | print --raw
 		print -e $"✗ ($name) exit ($code) after (do $elapsed), log: ($log)"
@@ -125,6 +143,160 @@ def run-logged [name: string, cmd, args: list]: nothing -> int {
 		print -e $"✓ ($name) \((open --raw $log | lines | length) lines, (do $elapsed), log: ($log)\)"
 	}
 	$code
+}
+
+def is-unquoted-nu-literal [s: string]: nothing -> bool {
+	if ($s | is-empty) or ($s =~ '[\s#;''"\\]') or ($s =~ '^_|_$') { return false }
+	let src = $"let _ = ($s)"
+	if (ast $src).error != "None" { return false }
+	let toks = (ast --flatten $src | skip 2)
+	if (($toks | get content | str join "") != $s) { return false }
+	let n = ($toks | length)
+	let valid_num = { |t: record|
+		if $t.shape == "shape_int" {
+			not ($t.content =~ '^[+-]?0[0-9_]|^_|_$')
+		} else {
+			($t.shape == "shape_float") and not ($t.content =~ '^_|_$')
+		}
+	}
+	if $n == 1 {
+		if $toks.0.shape in ["shape_int" "shape_float"] {
+			do $valid_num $toks.0
+		} else {
+			$toks.0.shape in ["shape_bool" "shape_datetime"]
+		}
+	} else if $n == 2 and ($toks.1.shape == "shape_string") {
+		(do $valid_num $toks.0) and ($toks.0.span.end == $toks.1.span.start)
+	} else if ($n >= 2) and ($toks | any { |t| ($t.shape == "shape_operator") and ($t.content in [".." "..<" "..="]) }) {
+		$toks | all { |t| (($t.shape == "shape_operator") and ($t.content in [".." "..<" "..="])) or (do $valid_num $t) }
+	} else {
+		false
+	}
+}
+
+# Render a discrete argv token for `nu -c`: bare flags and canonical bool,
+# numeric, duration, and filesize literals stay unquoted so Nushell custom
+# commands bind declared switches, typed flags, and typed positional parameters,
+# while every other value is quoted via `to nuon` so metacharacters, empty
+# strings, and multi-space runs survive.
+export def quote-nu-arg [s: string]: nothing -> string {
+	if ($s =~ '^--?$|^--[A-Za-z0-9_-]+$|^-[A-Za-z_][A-Za-z0-9_-]*$') or (is-unquoted-nu-literal $s) {
+		$s
+	} else if ($s =~ '^--[A-Za-z0-9_-]+=') {
+		let parts = ($s | split row '=')
+		let val = ($parts | skip 1 | str join '=')
+		if (is-unquoted-nu-literal $val) {
+			$s
+		} else {
+			$"($parts.0)=($val | to nuon)"
+		}
+	} else {
+		$s | to nuon
+	}
+}
+
+# Reversible single-line token encoding for SAYT_VERB_ARGS: non-empty words
+# without whitespace, quotes, or backslashes keep their plain spelling, while
+# empty, spaced, quoted, or escaped values are JSON-quoted.
+export def quote-env-arg [s: string]: nothing -> string {
+	if ($s != "") and not ($s =~ '[\s"''\\]') {
+		$s
+	} else {
+		$s | to json --raw
+	}
+}
+
+export def split-env-args [s: string]: nothing -> list<string> {
+	$s
+	| parse --regex '(?<tok>"(?:\\.|[^"\\])*"|\S+)'
+	| get tok
+	| each { |t| if ($t | str starts-with '"') { $t | from json } else { $t } }
+}
+
+export def tokenize-configured-args [s: string]: nothing -> list<record> {
+	let chars = ($s | split chars)
+	let n = ($chars | length)
+	mut out = []
+	mut cur = ""
+	mut cur_quoted = false
+	mut flag_eq = false
+	mut in_tok = false
+	mut mode = "none"
+	mut i = 0
+	while $i < $n {
+		let ch = ($chars | get $i)
+		if $mode == "none" {
+			if ($ch =~ '^\s$') {
+				if $in_tok {
+					$out = ($out | append {val: $cur, quoted: $cur_quoted, flag_eq: $flag_eq})
+					$cur = ""
+					$cur_quoted = false
+					$flag_eq = false
+					$in_tok = false
+				}
+			} else if $ch == "'" {
+				$mode = "single"
+				$cur_quoted = true
+				$in_tok = true
+			} else if $ch == '"' {
+				$mode = "double"
+				$cur_quoted = true
+				$in_tok = true
+			} else {
+				if $ch == "=" and (not $cur_quoted) and (not $flag_eq) and ($cur =~ '^--[A-Za-z0-9_-]+$') {
+					$flag_eq = true
+				}
+				$cur = ($cur + $ch)
+				$in_tok = true
+			}
+		} else if $mode == "single" {
+			if $ch == "'" {
+				if (($i + 1) < $n) and (($chars | get ($i + 1)) == "'") {
+					$cur = ($cur + "'")
+					$i = $i + 1
+				} else {
+					$mode = "none"
+				}
+			} else {
+				$cur = ($cur + $ch)
+			}
+		} else {
+			if $ch == (char -u 5c) and (($i + 1) < $n) {
+				let nx = ($chars | get ($i + 1))
+				let mapped = match $nx {
+					"n" => (char nl),
+					"r" => (char cr),
+					"t" => (char tab),
+					'"' => '"',
+					_ => (if $nx == (char -u 5c) { (char -u 5c) } else { $"($ch)($nx)" }),
+				}
+				$cur = ($cur + $mapped)
+				$i = $i + 1
+			} else if $ch == '"' {
+				$mode = "none"
+			} else {
+				$cur = ($cur + $ch)
+			}
+		}
+		$i = $i + 1
+	}
+	if $mode != "none" {
+		error make {msg: $"unterminated ($mode) quote in configured args: ($s)"}
+	}
+	if $in_tok { $out = ($out | append {val: $cur, quoted: $cur_quoted, flag_eq: $flag_eq}) }
+	$out
+}
+
+export def render-rule-token [tok: record]: nothing -> string {
+	if not $tok.quoted {
+		quote-nu-arg $tok.val
+	} else if ($tok.flag_eq? | default false) {
+		let parts = ($tok.val | split row '=')
+		let val = ($parts | skip 1 | str join '=')
+		$"($parts.0)=($val | to nuon)"
+	} else {
+		$tok.val | to nuon
+	}
 }
 
 def print-preamble [envs: record, cmd, args: list, trail: string] {
@@ -211,7 +383,7 @@ export def mise-env []: nothing -> record {
   } else {
     $env.MISE_DATA_DIR? | default ($env.XDG_DATA_HOME? | default ($env.HOME? | default "" | path join ".local" "share") | path join "mise") | path join "shims"
   }
-  let searched = [($mise | path dirname) $shims] ++ $env.PATH
+  let searched = [$shims ($mise | path dirname)] ++ $env.PATH
   let paths = if $nu.os-info.name == "windows" {
     {Path: ($searched | str join (char esep))}
   } else {
@@ -292,7 +464,10 @@ def mise-live [name: string, envs: record, args: list]: nothing -> int {
 # nothing more.
 def mise-trust [mise: string] {
   let here = ($env.PWD | path expand)
-  let covered = ($env.MISE_TRUSTED_CONFIG_PATHS? | default "" | split row (char esep) | where $it != "" | any {|t| $here | str starts-with ($t | path expand) })
+  let covered = ($env.MISE_TRUSTED_CONFIG_PATHS? | default "" | split row (char esep) | where $it != "" | any {|t|
+    let exp = ($t | path expand)
+    $here == $exp or ($here | str starts-with (if ($exp | str ends-with (char psep)) { $exp } else { $"($exp)(char psep)" }))
+  })
   if ((".mise.toml" | path exists) or ("mise.toml" | path exists)) and not $covered {
     ^$mise trust -y -a -q
   }

@@ -81,9 +81,26 @@ export def exports-cache [vars: record]: nothing -> bool {
 	(($vars.CI? | default "") == "true") or ($vars.DEPOT_TOKEN? | default "" | is-not-empty)
 }
 
+export def parse-targets [target: string]: nothing -> list<string> {
+	let targets = ($target | split row "," | where ($it | is-not-empty))
+	if ($targets | is-empty) {
+		error make {msg: "integrate: --target must name at least one target"}
+	}
+	$targets
+}
+
 export def target-batches [targets: list<string>, jobs: int]: nothing -> list {
 	if $jobs < 1 { error make {msg: "integrate: --jobs must be positive"} }
 	$targets | chunks $jobs
+}
+
+export def validate-targets [plan: record, targets: list<string>] {
+	if (not (bake-build $plan)) and ($targets | length) > 1 {
+		error make {msg: $"multi-target --target only supported with a bake build; got ($targets | length) targets in compose mode"}
+	}
+	if $plan.up and ($targets | length) > 1 {
+		error make {msg: $"multi-target --target requires --no-up; got ($targets | length) targets with compose up enabled"}
+	}
 }
 
 # Caller env var wins over the session-derived fallback when set non-empty.
@@ -168,11 +185,9 @@ export def --wrapped main [
 		with_host_env: $with_host_env
 	})
 	let is_bake = (bake-build $plan)
-	let targets = ($target | split row ",")
+	let targets = (parse-targets $target)
 	let batches = (target-batches $targets $jobs)
-	if (not $is_bake) and ($targets | length) > 1 {
-		error make {msg: $"multi-target --target only supported with a bake build; got ($targets | length) targets in compose mode"}
-	}
+	validate-targets $plan $targets
 	# ...args go to the mode's primary tool: bake in bake modes, compose up in
 	# compose mode. A dual-phase bake's compose up is fully sayt-driven.
 	let raw_args = if ($args | length) > 0 and ($args | first) == "--" { $args | skip 1 } else { $args }
@@ -335,12 +350,13 @@ export def --wrapped main [
 	# `compose` builds the graph; `none` and a bake/depot --up fall-through both
 	# run pre-existing images (bake loaded them above).
 	let compose_build_flag = if $plan.build == "compose" { "--build" } else { "--no-build" }
+	let compose_target = ($targets | get 0? | default $target)
 
 	# --no-up here (non-bake): build only, don't run. `none --no-up` is a no-op.
 	if not $plan.up {
 		if $plan.build == "compose" {
 			let build_exit = with-env ({BUILDX_NO_DEFAULT_ATTESTATIONS: "1"} | merge $sayt_env) {
-				compose-vrun --session=$session build --progress $progress $target ...$raw_args
+				compose-vrun --session=$session build --progress $progress $compose_target ...$raw_args
 			}
 			if $build_exit != 0 { close-and-fail $session $build_exit }
 		}
@@ -358,13 +374,13 @@ export def --wrapped main [
 	# drift cascades into cache misses on downstream RUNs.
 	let exit_code = with-env ({BUILDX_NO_DEFAULT_ATTESTATIONS: "1"} | merge $sayt_env) {
 		let build_exit = if $no_cache and ($plan.build == "compose") {
-			compose-vrun --session=$session build --no-cache $target
+			compose-vrun --session=$session build --no-cache $compose_target
 		} else { 0 }
 		# `compose up` has no --progress flag (only `compose build`
 		# does); when --no-cache is set, the build above already
 		# honored $progress.
 		if $build_exit != 0 { $build_exit } else {
-			compose-vup --session=$session $target --abort-on-container-failure --exit-code-from $target --force-recreate $compose_build_flag --renew-anon-volumes --remove-orphans --attach-dependencies ...$up_args
+			compose-vup --session=$session $compose_target --abort-on-container-failure --exit-code-from $compose_target --force-recreate $compose_build_flag --renew-anon-volumes --remove-orphans --attach-dependencies ...$up_args
 		}
 	}
 	docker-bridge down $session

@@ -118,8 +118,13 @@ export def buildx-instance-rewritten [builder?: string, --docker-host: string = 
 # gRPC would wait on the Docker API for a handshake that never comes.
 export def instance-for-sandbox [raw: string, docker_host: string]: nothing -> string {
 	if ($raw | is-empty) { return "" }
-	if ($docker_host | is-empty) or (($raw | from json | get Driver) == "remote") { return $raw }
-	$raw | str replace -ar '"Endpoint":"[^"]*"' $"\"Endpoint\":\"($docker_host)\""
+	let inst = ($raw | from json)
+	if ($docker_host | is-empty) or (($inst | get -o Driver) == "remote") { return $raw }
+	let inst = if ("Endpoint" in $inst) { $inst | update Endpoint $docker_host } else { $inst }
+	let inst = if ("Nodes" in $inst) {
+		$inst | update Nodes ($inst.Nodes | each { |n| if ("Endpoint" in $n) { $n | update Endpoint $docker_host } else { $n } })
+	} else { $inst }
+	$inst | to json -r
 }
 
 # The builder name a sandbox may select. A docker-driver builder (Docker
@@ -219,10 +224,22 @@ def frontend-dim []: nothing -> string {
 # against it, so exceeding it pushes composed tags past Docker's 128-char cap.
 export const cache_scope_max = 64
 
-# Bound `s` to `max` chars, keeping a readable prefix and staying collision-free.
+# Bound `s` to `max` UTF-8 bytes, keeping whole codepoints and staying collision-free.
 export def bounded-slug [s: string, max: int]: nothing -> string {
-	if (($s | str length) <= $max) { return $s }
-	$"($s | str substring 0..($max - 10))-($s | hash sha256 | str substring 0..7)"
+	if $max < 0 { error make {msg: $"bounded-slug: max must be non-negative, got ($max)"} }
+	if ($s | str length) <= $max { return $s }
+	let digest = ($s | hash sha256)
+	if $max <= 9 { return ($digest | str substring 0..<$max) }
+	let budget = $max - 9
+	mut used = 0
+	mut head = ""
+	for ch in ($s | split chars) {
+		let n = ($ch | str length)
+		if ($used + $n) > $budget { break }
+		$used += $n
+		$head += $ch
+	}
+	$"($head)-($digest | str substring 0..<8)"
 }
 
 # Fold a branch name to the OCI tag charset. cache-scope owns the length bound.
@@ -309,8 +326,8 @@ export def current-builder []: nothing -> string {
 }
 
 # The HOST_ENV projection: `set -a; . file` text for graphs that env-source it
-# as a secret. JSON members are compacted so sourcing survives; single-quote
-# wrapping keeps shell metacharacters literal (JSON carries no single quotes).
+# as a secret. JSON members are compacted onto one line; single-quote wrapping
+# with `'\''` escaping keeps every character literal, single quotes included.
 export def to-env-file [rec: record]: nothing -> string {
 	let json_keys = ["DOCKER_AUTH_CONFIG" "KUBECONFIG_DATA" "BUILDX_INSTANCE"]
 	let lines = ($rec
@@ -318,7 +335,8 @@ export def to-env-file [rec: record]: nothing -> string {
 		| where { |r| $r.value | is-not-empty }
 		| each { |r|
 			let v = if ($r.key in $json_keys) { $r.value | from json | to json -r } else { $r.value }
-			$"($r.key)='($v)'"
+			let escaped = ($v | str replace -a "'" "'\\''")
+			$"($r.key)='($escaped)'"
 		})
 	($lines | str join "\n") + "\n"
 }

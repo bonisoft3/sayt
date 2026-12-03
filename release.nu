@@ -7,20 +7,22 @@
 # --version bypasses git-cliff: once tagged, git-cliff picks it up next time.
 # --changelog generates release notes via git-cliff and passes them to goreleaser.
 use tools.nu [run-goreleaser run-git-cliff]
-use semver.nu [compute-version wrap-version validate-version resolve-version-tags monorepo-context tag-on-head]
+use semver.nu [compute-version wrap-version validate-version resolve-version-tags monorepo-context tag-on-head tag-pattern]
+
+const _self_dir = (path self | path dirname)
 
 # Generate changelog via git-cliff for unreleased commits
 def generate-changelog [ctx: record]: nothing -> string {
-	let tag_pattern = $"($ctx.prefix)v[0-9].*"
+	let pattern = (tag-pattern $ctx.prefix)
 	let cliff_config = if ("cliff.toml" | path exists) {
 		"cliff.toml" | path expand
 	} else {
-		$env.FILE_PWD | path join "cliff.toml"
+		$_self_dir | path join "cliff.toml"
 	}
 
 	# Try --latest first (tag on HEAD), fall back to --unreleased (pre-tag)
 	let latest = do {
-		run-git-cliff --config $cliff_config --repository $ctx.root --tag-pattern $tag_pattern --latest --strip header
+		run-git-cliff --config $cliff_config --repository $ctx.root --tag-pattern $pattern --latest --strip header
 	} | complete
 
 	if $latest.exit_code == 0 and ($latest.stdout | str trim | is-not-empty) {
@@ -28,7 +30,7 @@ def generate-changelog [ctx: record]: nothing -> string {
 	}
 
 	let unreleased = do {
-		run-git-cliff --config $cliff_config --repository $ctx.root --tag-pattern $tag_pattern --unreleased --strip header
+		run-git-cliff --config $cliff_config --repository $ctx.root --tag-pattern $pattern --unreleased --strip header
 	} | complete
 
 	if $unreleased.exit_code == 0 and ($unreleased.stdout | str trim | is-not-empty) {

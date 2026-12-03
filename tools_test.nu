@@ -125,6 +125,60 @@ def test_dispatch_preserves_failure_and_rejects_unknown_tools [] {
 	rm -rf $fx.root
 }
 
+# ENOENT/EACCES raise an ExternalCommand error with no `exit_code` column:
+# `$err.exit_code` masked the spawn failure, leaked `$beat`, and skipped caller cleanup.
+def test_spawn_failure_returns_127_writes_error_and_kills_heartbeat [] {
+	let tools = ($path_self | path dirname | path join tools.nu)
+	let dir = (mktemp -d -t sayt-spawn.XXXXXX)
+	let noexec = ($dir | path join "not-executable")
+	"#!/bin/sh\necho never\n" | save $noexec
+	for cmd in [($dir | path join "missing-bin") $noexec] {
+		for level in [verbose normal quiet] {
+			let logs = (mktemp -d -t sayt-spawn-logs.XXXXXX)
+			let r = (with-env {SAYT_VERBOSITY: $level, SAYT_LOG_DIR: $logs, SAYT_HEARTBEAT_SECS: ""} {
+				^$nu.current-exe -c $"use std/assert; use ($tools | to nuon) [run-live]; let code = \(run-live ($cmd | to nuon)\); assert \(job list | is-empty\); exit $code" | complete
+			})
+			assert equal $r.exit_code 127 $"($level) ($cmd): ($r.stderr)"
+			let combined = $"($r.stdout)($r.stderr)"
+			assert ($combined | str contains ($cmd | path basename)) $"($level) lost spawn diagnostic: ($combined)"
+			if $level != "verbose" {
+				let written = (open --raw (logs-in $logs | first))
+				assert ($written | str contains ($cmd | path basename)) $"($level) log missing spawn diagnostic: ($written)"
+			}
+			rm -rf $logs
+		}
+	}
+	rm -rf $dir
+}
+
+# `/path/foo-bar` starts with `/path/foo` as strings, not as paths: trusting
+# `/path/foo` must cover `/path/foo` and `/path/foo/sub`, never `/path/foo-bar`.
+def test_mise_trust_enforces_path_separator_boundary [] {
+	let fx = fake-mise
+	let foo = ($fx.root | path join "foo")
+	let sub = ($foo | path join "sub")
+	let sibling = ($fx.root | path join "foo-bar")
+	mkdir $foo $sub $sibling
+	for d in [$foo $sub $sibling] { "[tools]\n" | save ($d | path join ".mise.toml") }
+	let tools = ($path_self | path dirname | path join "tools.nu")
+	let invoke_in = {|dir|
+		do {
+			cd $dir
+			with-env {SAYT_MISE_BIN: $fx.exe, MISE_TRUSTED_CONFIG_PATHS: $foo} {
+				^$nu.current-exe --no-config-file $tools mise install
+			}
+		} | complete
+	}
+	let r_foo = (do $invoke_in $foo)
+	let r_sub = (do $invoke_in $sub)
+	let r_sib = (do $invoke_in $sibling)
+	rm -rf $fx.root
+	for r in [$r_foo $r_sub $r_sib] { assert equal $r.exit_code 0 $r.stderr }
+	assert not ($r_foo.stdout | str contains '"trust"') $"trusted dir re-ran trust: ($r_foo.stdout)"
+	assert not ($r_sub.stdout | str contains '"trust"') $"child of trusted dir re-ran trust: ($r_sub.stdout)"
+	assert ($r_sib.stdout | str contains '"trust"') $"sibling prefix dir skipped trust: ($r_sib.stdout)"
+}
+
 def cached-mise [caches: list<string>]: nothing -> record {
 	let home = (mktemp -d)
 	let exe = if $nu.os-info.name == "windows" { "mise.exe" } else { "mise" }
@@ -339,5 +393,29 @@ def main [] {
 	test_mise_lock_ignores_local_config_unless_local_flag
 	test_buildx_preserves_stdin
 	test_dispatch_preserves_failure_and_rejects_unknown_tools
+	test_spawn_failure_returns_127_writes_error_and_kills_heartbeat
+	test_mise_trust_enforces_path_separator_boundary
+	test_mise_env_places_shims_before_ambient_path
 	print "tools_test: all passed"
+}
+
+def test_mise_env_places_shims_before_ambient_path [] {
+	let fx = fake-mise
+	let data_dir = ($fx.root | path join "mise-data")
+	let shims = ($data_dir | path join "shims")
+	let ambient = ($fx.root | path join "ambient")
+	mkdir $shims $ambient
+	let tools = ($path_self | path dirname | path join "tools.nu")
+	let path_key = if $nu.os-info.name == "windows" { "Path" } else { "PATH" }
+	let r = (with-env {SAYT_MISE_BIN: $fx.exe, MISE_DATA_DIR: $data_dir} {
+		^$nu.current-exe --no-config-file -c $"$env.($path_key) = \([($ambient | to nuon)] ++ $env.($path_key)\); use ($tools | to nuon) [mise-env]; mise-env | get ($path_key) | to json -r" | complete
+	})
+	rm -rf $fx.root
+	assert equal $r.exit_code 0 $r.stderr
+	let raw = ($r.stdout | str trim | from json)
+	let entries = if ($raw | describe) == "string" { $raw | split row (char esep) } else { $raw }
+	let shims_idx = ($entries | enumerate | where item == $shims | get 0.index)
+	let mise_idx = ($entries | enumerate | where item == ($fx.exe | path dirname) | get 0.index)
+	let amb_idx = ($entries | enumerate | where item == $ambient | get 0.index)
+	assert ($shims_idx < $mise_idx and $mise_idx < $amb_idx) $"expected shims before mise dir and ambient PATH, got: ($entries)"
 }

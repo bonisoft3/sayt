@@ -23,6 +23,8 @@ def main [] {
 	test_numeric_flag_value_does_not_crash_dispatch
 	test_bool_flag_value_does_not_crash_dispatch
 	test_rulemap_keeps_project_locking
+	test_metacharacter_and_multispace_args_survive_rulemap
+	test_typed_module_flags_survive_rulemap
 
 	print "\nAll verb dispatch tests passed!"
 }
@@ -274,4 +276,141 @@ export def "main verify" [...args] { print "TOOLS_IMPORTED_OK" }
 	assert ($result.exit_code == 0) $"should succeed, got: ($result.exit_code) ($result.stderr)"
 	assert ($result.stdout | str contains "TOOLS_IMPORTED_OK") $"expected TOOLS_IMPORTED_OK, got: ($result.stdout)"
 	rm -rf $tmpdir
+}
+
+# `str join " " | split row " "` collapsed runs of spaces inside quoted args and
+# dropped `""`, while unquoted non-space args let `|`, `()`, `$`, `#`, `;`, `{}`
+# execute in `nu -c`.
+def test_metacharacter_and_multispace_args_survive_rulemap [] {
+	print "test metacharacter, empty, and multi-space args survive rulemap intact..."
+	let tmpdir = (make-test-dir)
+	'export def --wrapped main [...xs] { print ($xs | to json -r) }' | save ($tmpdir | path join "dump.nu")
+	'say:
+  verify:
+    rulemap:
+      custom:
+        priority: -1
+        stop: true
+        cmds:
+          - do: "use ./dump.nu; dump"
+' | save ($tmpdir | path join ".say.yaml")
+	let tricky = ["a|b" "foo(bar)" "$env.HOME" "{\"a\":1}" "#foo" "a;id" "" "hello   world"]
+	let result = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify ...$tricky } | complete)
+	rm -rf $tmpdir
+	assert equal $result.exit_code 0 $result.stderr
+	assert equal ($result.stdout | str trim | from json) $tricky
+}
+
+# Typed custom-command flags (`duration`, `float`, `filesize`, 19-digit `int`)
+# must stay unquoted so Nushell's parser binds them to their declared types.
+def test_typed_module_flags_survive_rulemap [] {
+	print "test typed custom-command flags and bool/datetime positionals survive rulemap dispatch..."
+	let tmpdir = (make-test-dir)
+	'export def main [pos_bool: bool, pos_dt: datetime, --timeout: duration, --ratio: float, --limit: int, --hex: int, --size: filesize, --since: datetime, --label: string, --enabled] {
+	print ([$pos_bool ($pos_dt | format date "%Y-%m-%d") ($timeout / 1sec) $ratio $limit $hex ($size / 1mb) ($since | format date "%Y-%m-%dT%H:%M:%SZ") $label $enabled] | to json -r)
+}' | save ($tmpdir | path join "typed.nu")
+	'say:
+  verify:
+    rulemap:
+      custom:
+        priority: -1
+        stop: true
+        cmds:
+          - do: "use ./typed.nu; typed"
+' | save ($tmpdir | path join ".say.yaml")
+	let result = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify false 2026-12-02 --timeout 5sec --ratio=1e3 --limit 9223372036854775807 --hex 0x10 --size 10mb --since=2026-12-02T12:30:00Z --label "a|b" --enabled=true } | complete)
+	assert equal $result.exit_code 0 $result.stderr
+	assert equal ($result.stdout | str trim | from json) [false "2026-12-02" 5 1000.0 9223372036854775807 16 10 "2026-12-02T12:30:00Z" "a|b" true]
+
+	'export def main [] { print "ROOT" }
+export def check [--label: string] { print $"SUB:($label)" }' | save ($tmpdir | path join "submod.nu")
+	'say:
+  verify:
+    rulemap:
+      custom:
+        priority: -1
+        stop: true
+        cmds:
+          - do: "use ./submod.nu; submod"
+' | save -f ($tmpdir | path join ".say.yaml")
+	let sub_res = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify check --label "two words" } | complete)
+	assert equal $sub_res.exit_code 0 $sub_res.stderr
+	assert equal ($sub_res.stdout | str trim) "SUB:two words"
+
+	'say:
+  verify:
+    rulemap:
+      custom:
+        priority: -1
+        stop: true
+        args: "basename"
+        cmds:
+          - do: "alias p = path; pwd | p"
+' | save -f ($tmpdir | path join ".say.yaml")
+	let pipe_res = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify } | complete)
+	assert equal $pipe_res.exit_code 0 $pipe_res.stderr
+	assert equal ($pipe_res.stdout | str trim) ($tmpdir | path expand | path basename)
+
+	'export def main [s: string, p: string, b: bool, n: int, plus: int, dot_lead: float, dot_trail: float, rng: range, --opt: string] { print ([$s $p $b $n $plus $dot_lead $dot_trail ($rng | each { $in }) $opt] | to json -r) }' | save ($tmpdir | path join "qstr.nu")
+	'say:
+  verify:
+    rulemap:
+      custom:
+        priority: -1
+        stop: true
+        args: "\"false\" \"--opt=false\" false 1_000 +7 .5 1. 1..3 --opt=\"2026-12-02\""
+        cmds:
+          - do: "use ./qstr.nu; qstr"
+' | save -f ($tmpdir | path join ".say.yaml")
+	let qstr_res = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify } | complete)
+	assert equal $qstr_res.exit_code 0 $qstr_res.stderr
+	assert equal ($qstr_res.stdout | str trim | from json) ["false" "--opt=false" false 1000 7 0.5 1.0 [1 2 3] "2026-12-02"]
+
+	'export def "v1.0" [target: string] { print $"REL:($target)" }
+export def main [v: string] { print $"MAIN:($v)" }
+export def "sub deep leaf" [x: string] { print $"LEAF:($x)" }
+export def sub [...xs] { print $"SUB_FALLBACK:($xs | to json -r)" }
+export def untyped [id, pos: string, --bool] { print ([($id | describe) $id $pos $bool] | to json -r) }' | save ($tmpdir | path join "rel.nu")
+	'say:
+  verify:
+    rulemap:
+      custom:
+        priority: -1
+        stop: true
+        args: "v1.0 prod"
+        cmds:
+          - do: "use ./rel.nu; rel"
+' | save -f ($tmpdir | path join ".say.yaml")
+	let rel_res = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify } | complete)
+	assert equal $rel_res.exit_code 0 $rel_res.stderr
+	assert equal ($rel_res.stdout | str trim) "REL:prod"
+
+	'say:
+  verify:
+    rulemap:
+      custom:
+        priority: -1
+        stop: true
+        args: "leaf ok"
+        cmds:
+          - do: "use ./rel.nu; rel sub deep"
+' | save -f ($tmpdir | path join ".say.yaml")
+	let deep_res = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify } | complete)
+	assert equal $deep_res.exit_code 0 $deep_res.stderr
+	assert equal ($deep_res.stdout | str trim) "LEAF:ok"
+
+	'say:
+  verify:
+    rulemap:
+      custom:
+        priority: -1
+        stop: true
+        args: "001 -- --bool"
+        cmds:
+          - do: "use ./rel.nu; rel untyped"
+' | save -f ($tmpdir | path join ".say.yaml")
+	let sep_res = (do { ^$nu.current-exe sayt.nu -d $tmpdir verify } | complete)
+	rm -rf $tmpdir
+	assert equal $sep_res.exit_code 0 $sep_res.stderr
+	assert equal ($sep_res.stdout | str trim | from json) ["string" "001" "--bool" false]
 }

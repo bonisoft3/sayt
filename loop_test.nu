@@ -21,5 +21,20 @@ def main [] {
 	assert equal $checked.lint.rulemap.facts.cmds [{do: "echo facts"}]
 	let custom = emitted "verbs: {prepare: {verb: 'launch', cmds: ['echo prepare'], note: 'prepare'}}" "launchCommand: {do: 'dev-launch', use: ''}"
 	assert equal $custom.launch.rulemap.builtin.cmds [{do: "echo prepare"}, {do: "dev-launch", use: ""}]
+
+	# `sayt release --snapshot=false` exports SAY_RELEASE_ARGS_SNAPSHOT="false" (non-empty);
+	# both ceremony and publish guards must treat "" / "false" / "0" as non-snapshot.
+	let rel = emitted "verbs: {dist: {verb: 'release', cmds: ['echo build'], publish: ['print PUBLISHED'], note: 'dist'}}"
+	let rel_cmds = $rel.release.rulemap.dist.cmds
+	let pub_do = ($rel_cmds | last | get do)
+	for v in [null "" "false" "0"] {
+		let out = (with-env {SAY_RELEASE_ARGS_SNAPSHOT: $v} { ^$nu.current-exe -c $pub_do } | str trim)
+		assert equal $out "PUBLISHED" $"snapshot=($v | to nuon) skipped publish"
+	}
+	for v in ["true" "1"] {
+		let out = (with-env {SAY_RELEASE_ARGS_SNAPSHOT: $v} { ^$nu.current-exe -c $pub_do } | str trim)
+		assert equal $out "" $"snapshot=($v | to nuon) ran publish"
+	}
+	assert ($rel_cmds.1.do | str contains 'in ["" "false" "0"]') $rel_cmds.1.do
 	print "loop_test: all passed"
 }
