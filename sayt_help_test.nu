@@ -13,6 +13,7 @@ def main [] {
     test_double_dash_passthrough
     test_integrate_flag_help_shows_flags
     test_help_command_integrate_shows_flags
+    test_launch_flag_help_shows_down
 
     print "\nAll help tests passed!"
 }
@@ -69,3 +70,12 @@ def test_help_command_integrate_shows_flags [] {
     assert ($result | str contains "--no-up") $"expected --no-up in integrate help, got: ($result)"
 }
 
+# A stack left running holds its ports and starves the next gate, and the only
+# teardown agents had was a compose line copied from prose: launch itself says
+# how it is stopped.
+def test_launch_flag_help_shows_down [] {
+    print "test 'sayt launch --help' shows --down..."
+    let result = (nu sayt.nu launch --help)
+    assert ($result | str contains "--down") $"expected --down in launch help, got: ($result)"
+    assert ($result | str contains "--watch") $"expected --watch in launch help, got: ($result)"
+}

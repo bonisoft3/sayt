@@ -16,7 +16,7 @@ user-invocable: false
 
 **`sayt launch`** (`launch.nu`):
 1. `docker compose down -v --timeout 0 --remove-orphans` — `--force-recreate` alone leaves anonymous volumes and orphaned services behind.
-2. `docker compose up launch --build --force-recreate --remove-orphans --wait` — detaches and returns once the stack is ready: 0 when the healthcheck passes (server mode), the container's exit code (CLI mode). Tear down with `docker compose down -v`.
+2. `docker compose up launch --build --force-recreate --remove-orphans --wait` — detaches and returns once the stack is ready: 0 when the healthcheck passes (server mode), the container's exit code (CLI mode). Tear down with `sayt launch --down`.
 
 `--watch` swaps `--wait` for `--attach-dependencies --watch`: foreground, with file sync from `develop.watch`. The two never combine because `--wait` conflicts with the attach flags. Extra args land on `compose up`.
 

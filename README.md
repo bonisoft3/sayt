@@ -165,6 +165,8 @@ sudo sayt --install --global
 sayt --commit
 ```
 
+Once committed, the wrappers follow the `say.self.version` pin: `sayt generate` rewrites a `saytw` or `saytw.ps1` whose default version lags the pinned release.
+
 **Bootstrap wrapper scripts without installing sayt globally:**
 ```bash
 # One-liner: pipe saytw to sh with --commit flag

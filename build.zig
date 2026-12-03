@@ -81,11 +81,20 @@ const ReleaseStep = struct {
                 if (std.mem.endsWith(u8, name, ".nu") or
                     std.mem.endsWith(u8, name, ".toml") or
                     std.mem.endsWith(u8, name, ".cue") or
-                    std.mem.eql(u8, name, "VERSION"))
+                    std.mem.eql(u8, name, "VERSION") or
+                    std.mem.eql(u8, name, "saytw") or
+                    std.mem.eql(u8, name, "saytw.ps1"))
                 {
                     const dest_rel = try std.fs.path.join(allocator, &.{ dir_rel, name });
                     try root_dir.copyFile(name, root_dir, dest_rel, io, .{});
                 }
+            }
+
+            // sayt.nu re-execs a `say.self.version` pin through the wrapper
+            // beside it, so the bundle ships it runnable.
+            if (target.archive == .tar_gz and builtin.os.tag != .windows) {
+                const saytw_rel = try std.fs.path.join(allocator, &.{ dir_rel, "saytw" });
+                try setExecutable(&root_dir, io, saytw_rel);
             }
 
             const bin_exec_rel = try std.fs.path.join(allocator, &.{ dir_rel, target.exec_name });

@@ -308,6 +308,35 @@ enabling zero-install bootstrap for contributors."
 	print "Contributors can now run ./saytw (Unix) or .\\saytw.ps1 (Windows) without installing sayt globally."
 }
 
+# The default version a project wrapper falls back to when SAYT_VERSION is unset.
+def wrapper-default-version [wrapper: string]: nothing -> string {
+	let pattern = if ($wrapper | str ends-with ".ps1") { 'else \{ "(?<v>[^"]+)" \}' } else { 'SAYT_VERSION="\$\{SAYT_VERSION:-(?<v>[^}]+)\}"' }
+	let found = open --raw $wrapper | parse --regex $pattern | get -o v.0
+	if $found == null {
+		print -e $"Error: ($wrapper) has no SAYT_VERSION default to compare against the pin"
+		exit 1
+	}
+	if ($found | str starts-with "v") { $found } else { $"v($found)" }
+}
+
+# A `say.self.version` bump leaves the project's committed wrappers defaulting to
+# the old release, and the pin can only re-exec once a wrapper is colocated with
+# sayt.nu — so the pinned distribution hands its own copies over on generate.
+def refresh-wrappers [dist_version: string] {
+	for wrapper in ["saytw", "saytw.ps1"] {
+		if not ($wrapper | path exists) { continue }
+		let current = wrapper-default-version $wrapper
+		if $current == $dist_version { continue }
+		let source = $env.FILE_PWD | path join $wrapper
+		if (not ($source | path exists)) or ((wrapper-default-version $source) != $dist_version) {
+			print $"($wrapper): pinned ($current), running ($dist_version); refresh it with `sayt --commit`"
+			continue
+		}
+		cp $source $wrapper
+		print $"($wrapper): ($current) → ($dist_version)"
+	}
+}
+
 
 
 # sayt's own dir, forward-slashed for use as a module search path on Windows.
@@ -382,6 +411,9 @@ def --wrapped run-verb [config: record, verb: string, ...args] {
 	if (not $local_override) and ($target_version != $dist_version) {
 		re-exec-with-version $target_version ([$verb] ++ $args)
 		return
+	}
+	if ($verb == "generate") and (not $local_override) {
+		refresh-wrappers $dist_version
 	}
 
 	# Layer 1: Per-verb script override

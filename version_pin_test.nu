@@ -17,6 +17,10 @@ def main [] {
 	test_reexec_does_not_run_verb_locally
 	test_empty_sayt_version_uses_default
 	test_saytw_not_found_aborts
+	test_generate_refreshes_stale_project_wrapper
+	test_generate_refuses_a_stale_colocated_wrapper
+	test_generate_keeps_current_project_wrapper
+	test_other_verbs_leave_stale_project_wrapper
 
 	print "\nAll version pin tests passed!"
 }
@@ -261,5 +265,119 @@ def test_saytw_not_found_aborts [] {
 
 	assert ($result.exit_code != 0) $"should fail when saytw not found, got exit ($result.exit_code)"
 	assert ($result.stderr | str contains "version pin requires saytw") $"expected error about saytw, got: ($result.stderr)"
+	rm -rf $tmpdir
+}
+
+# A project wrapper is a sayt wrapper whose default version line names
+# `$version`; the rest is a marker so a rewrite is visible as a content change.
+def write-project-wrapper [tmpdir: path, version: string] {
+	$"#!/bin/sh\nSAYT_VERSION=\"${SAYT_VERSION:-($version)}\"\necho PROJECT_WRAPPER_MARKER\n" | save -f ($tmpdir | path join "saytw")
+	$"$Version = if \($env:SAYT_VERSION\) { $env:SAYT_VERSION } else { \"($version)\" }\nWrite-Output PROJECT_WRAPPER_MARKER\n" | save -f ($tmpdir | path join "saytw.ps1")
+	if $nu.os-info.name != "windows" { chmod +x ($tmpdir | path join "saytw") }
+}
+
+def generate-config []: nothing -> string {
+	'say:
+  generate:
+    rulemap:
+      custom:
+        priority: -1
+        cmds:
+          - do: "echo GENERATE_RAN"
+'
+}
+
+# Pronto's generate bumps `say.self.version` but nothing rewrote the committed
+# wrappers, so a fresh clone kept bootstrapping the old release and the pin
+# could only re-exec where CI had copied a wrapper beside sayt.nu. The pinned
+# distribution now ships its wrappers and installs them over stale ones.
+def test_generate_refreshes_stale_project_wrapper [] {
+	print "test generate refreshes a stale project wrapper from the colocated copy..."
+	let tmpdir = (make-test-dir)
+	let dist_version = open VERSION | str trim
+	(generate-config) | save ($tmpdir | path join ".say.yaml")
+	write-project-wrapper $tmpdir "v0.0.1"
+
+	let result = (do { nu sayt.nu -d $tmpdir generate } | complete)
+	assert ($result.exit_code == 0) $"should exit 0, got ($result.exit_code): ($result.stderr)"
+	assert ($result.stdout | str contains $"saytw: v0.0.1 → ($dist_version)") $"expected saytw refresh line, got: ($result.stdout)"
+	assert ($result.stdout | str contains $"saytw.ps1: v0.0.1 → ($dist_version)") $"expected saytw.ps1 refresh line, got: ($result.stdout)"
+	assert ($result.stdout | str contains "GENERATE_RAN") $"generate must still run, got: ($result.stdout)"
+	assert ((open --raw ($tmpdir | path join "saytw")) == (open --raw saytw)) "saytw should be the colocated copy"
+	assert ((open --raw ($tmpdir | path join "saytw.ps1")) == (open --raw saytw.ps1)) "saytw.ps1 should be the colocated copy"
+	if $nu.os-info.name != "windows" {
+		let mode = (ls -l ($tmpdir | path join "saytw") | first | get mode)
+		assert ($mode | str contains "x") $"refreshed saytw must stay executable, mode ($mode)"
+	}
+	rm -rf $tmpdir
+}
+
+# CI's install action colocates the checkout's own wrappers with the
+# distribution, so the colocated copy can lag the pin too: it is no source
+# then, and generate says how to refresh rather than reporting an upgrade it
+# did not make.
+def test_generate_refuses_a_stale_colocated_wrapper [] {
+	print "test generate leaves a stale project wrapper alone when the colocated copy is stale too..."
+	let tmpdir = (make-test-dir)
+	let dist_version = open VERSION | str trim
+	(generate-config) | save ($tmpdir | path join ".say.yaml")
+	write-project-wrapper $tmpdir "v0.0.1"
+	let before = open --raw ($tmpdir | path join "saytw")
+	let sayt_dir = $env.FILE_PWD? | default (pwd)
+	let saytw_path = $sayt_dir | path join "saytw"
+	let saytw_backup = $sayt_dir | path join "saytw.stale_test_backup"
+	mv $saytw_path $saytw_backup
+	let result = try {
+		(open --raw $saytw_backup | str replace $dist_version "v0.0.2") | save -f $saytw_path
+		do { nu sayt.nu -d $tmpdir generate } | complete
+	} catch { |e|
+		mv -f $saytw_backup $saytw_path
+		{ exit_code: 1, stdout: "", stderr: $"($e)" }
+	}
+	if ($saytw_backup | path exists) { mv -f $saytw_backup $saytw_path }
+	assert ($result.exit_code == 0) $"should exit 0, got ($result.exit_code): ($result.stderr)"
+	assert ($result.stdout | str contains "saytw: pinned v0.0.1, running") $"expected the refresh hint, got: ($result.stdout)"
+	assert (not ($result.stdout | str contains "saytw: v0.0.1 →")) $"no refresh line expected, got: ($result.stdout)"
+	assert ((open --raw ($tmpdir | path join "saytw")) == $before) "saytw must be byte-identical"
+	rm -rf $tmpdir
+}
+
+# A wrapper already defaulting to the running version is left byte-identical,
+# so generate stays idempotent on a clean checkout.
+def test_generate_keeps_current_project_wrapper [] {
+	print "test generate leaves an up-to-date project wrapper untouched..."
+	let tmpdir = (make-test-dir)
+	let dist_version = open VERSION | str trim
+	(generate-config) | save ($tmpdir | path join ".say.yaml")
+	write-project-wrapper $tmpdir $dist_version
+	let before = open --raw ($tmpdir | path join "saytw")
+
+	let result = (do { nu sayt.nu -d $tmpdir generate } | complete)
+	assert ($result.exit_code == 0) $"should exit 0, got ($result.exit_code): ($result.stderr)"
+	assert (not ($result.stdout | str contains "→")) $"no refresh line expected, got: ($result.stdout)"
+	assert ((open --raw ($tmpdir | path join "saytw")) == $before) "saytw must be byte-identical"
+	rm -rf $tmpdir
+}
+
+# Only generate writes into the project; a stale wrapper under any other verb
+# is left for the next generate to refresh.
+def test_other_verbs_leave_stale_project_wrapper [] {
+	print "test a non-generate verb never rewrites a stale project wrapper..."
+	let tmpdir = (make-test-dir)
+	'say:
+  verify:
+    rulemap:
+      custom:
+        priority: -1
+        cmds:
+          - do: "echo VERIFY_RAN"
+' | save ($tmpdir | path join ".say.yaml")
+	write-project-wrapper $tmpdir "v0.0.1"
+	let before = open --raw ($tmpdir | path join "saytw")
+
+	let result = (do { nu sayt.nu -d $tmpdir verify } | complete)
+	assert ($result.exit_code == 0) $"should exit 0, got ($result.exit_code): ($result.stderr)"
+	assert ($result.stdout | str contains "VERIFY_RAN") $"verify must run, got: ($result.stdout)"
+	assert ((open --raw ($tmpdir | path join "saytw")) == $before) "saytw must be byte-identical under verify"
 	rm -rf $tmpdir
 }

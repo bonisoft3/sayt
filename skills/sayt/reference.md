@@ -18,7 +18,7 @@ Compact verb → tool → config mapping. For configuration details see the per-
 | `lint` | CUE + nushell | `.say.{cue,yaml,nu}` | runs `say.lint.rulemap`; built-in `auto-cue` does `copy` / `shared` / `vet` checks |
 | `build` | CUE | `.vscode/tasks.json` | runs the task labeled `"build"` |
 | `test` | CUE | `.vscode/tasks.json` | runs the task labeled `"test"` |
-| `launch` | docker compose | `compose.yaml` + `Dockerfile` | `docker compose down -v`, then `docker compose up launch --build --force-recreate --remove-orphans --wait` (`--watch` for foreground HMR) |
+| `launch` | docker compose | `compose.yaml` + `Dockerfile` | `docker compose down -v`, then `docker compose up launch --build --force-recreate --remove-orphans --wait` (`--watch` for foreground HMR; `--down` tears the stack down, volumes included) |
 | `integrate` | docker compose (or buildx bake) | `compose.yaml` + `Dockerfile` | `docker compose down -v`, then `docker compose up integrate --build --force-recreate --abort-on-container-failure --exit-code-from integrate --renew-anon-volumes --remove-orphans --attach-dependencies`; build axis selectable with `--bake` / `--depot` / `--no-build` |
 | `release` | goreleaser (often delegating to `skaffold build --push`) | `.goreleaser.yaml` | `goreleaser release` with version computed from git-cliff |
 | `verify` | — (nop by default) | `.say.yaml` | nothing by default; customize in `.say.yaml` (e.g. `skaffold verify`) |
