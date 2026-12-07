@@ -12,7 +12,11 @@ def --wrapped run-task [...args] {
 }
 
 export def --wrapped main [target: string, --generate, ...args] {
-	let files = if ("bayt.json" | path exists) { open bayt.json | get -o files | default {} | columns | each { |f| $".bayt/($f)" } } else { [] }
+	let files = if (".pronto/bayt/project.json" | path exists) {
+		open .pronto/bayt/project.json | get -o files | default {} | columns | each { |f| $".bayt/($f)" }
+	} else if ("bayt.json" | path exists) {
+		open bayt.json | get -o files | default {} | columns | each { |f| $".bayt/($f)" }
+	} else { [] }
 	let tasks = [".bayt/Taskfile.yml" ".bayt/Taskfile.bayt.yml" $".bayt/Taskfile.($target).yaml"] | append (if $generate { [".bayt/Taskfile.generate.yaml"] } else { [] })
 	if ($files | append $tasks | any { |f| not ($f | path exists) }) { auto-bayt }
 	if $generate and $target != "generate" {
