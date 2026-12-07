@@ -330,6 +330,8 @@ say:
       window: { cmds: [{ do: "..." }] }
 ```
 
+Set `jobs: 4` on a verb to run up to four independent rules of the same priority concurrently. Priority groups finish before the next group starts; commands within each rule remain ordered and stop on failure. Parallel execution reports all failures in the current group, then stops unless `keep_going: true`. Active rules with `stop: true` are rejected before execution, so remove the builtin rule or set its `stop` to `false`. The default `jobs: 1` keeps sequential execution.
+
 Rules are evaluated in `priority` order (lower first, default 0). You can override, extend, or remove built-in rules by referencing their key in the rulemap:
 
 ```yaml

@@ -138,76 +138,49 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 	# Rules that ran: not those skipped by an earlier `stop` or holding no cmds.
 	mut ran = 0
 
-	for rule in $rules {
-		let cmds = $rule.cmds? | default []
-		if ($cmds | is-empty) { continue }
+	let jobs = $verb_config.jobs? | default 1
+	if $jobs > 1 {
+		if ($rules | any { |rule| $rule.stop? | default false }) {
+			error make {msg: "parallel rules require stop: false; remove or override stopping rules"}
+		}
+		let active = $rules | where { |rule| $rule.cmds? | default [] | is-not-empty }
+		let priorities = $active | each { |rule| $rule.priority? | default 0 } | uniq | sort
+		for priority in $priorities {
+			let group = $active | where { |rule| ($rule.priority? | default 0) == $priority }
+			let results = $group | par-each --threads $jobs --keep-order { |rule|
+				let failure = rule-failure {|| run-rule $rule $verb $args $verb_config $resolved_platform $verb_default_platform }
+				{name: $rule.name, failure: $failure}
+			}
+			$ran = $ran + ($results | length)
+			for result in $results {
+				if $result.failure != null {
+					print -e $"sayt: rule '($result.name)' failed \(exit ($result.failure.code))($result.failure.detail)"
+					$failed = ($failed | append $result.name)
+				}
+			}
+			if ($failed | is-not-empty) and not $keep_going { break }
+		}
+	} else {
+		for rule in $rules {
+			let cmds = $rule.cmds? | default []
+			if ($cmds | is-empty) { continue }
 
-		# The rule's cmds run in order and the first failing cmd ends the
-		# rule; it returns that cmd's exit code, 0 when all pass.
-		let run_rule = {||
-			# Verb-level args (`say.<verb>.args`) are all-or-nothing: applied
-			# only when the CLI passed nothing. Rule-level `rule.args`
-			# always apply (internal wiring).
-			let verb_args = if ($args | is-empty) and ($resolved_platform == $verb_default_platform) {
-				$verb_config.args? | default "" | str trim
-			} else { "" }
-			let rule_args = $rule.args? | default "" | str trim
-			let all_tokens = [
-				...(tokenize-configured-args $verb_args)
-				...(tokenize-configured-args $rule_args)
-				...($args | each { |a| {val: ($a | into string), quoted: false} })
-			]
-			let env_args = ($all_tokens | each { |t| quote-env-arg $t.val } | str join " ")
-			if ($cmds | length) == 1 {
-				# Single cmd: passthrough args
-				let cmd = $cmds | first
-				# cmd.use paths resolve against sayt's own dir, not the caller's CWD.
-				let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use ((cmd-module $cmd.use) | to nuon);" }
-				let args_str = (format-cmd-args $use_stmt $cmd.do $all_tokens)
-				run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I ($_self_dir | path relpath $env.PWD) -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($args_str)"
+			let run_rule = {|| run-rule $rule $verb $args $verb_config $resolved_platform $verb_default_platform }
+
+			$ran = $ran + 1
+			if $keep_going {
+				let failure = rule-failure $run_rule
+				if $failure != null {
+					print -e $"sayt: rule '($rule.name)' failed \(exit ($failure.code))($failure.detail)"
+					$failed = ($failed | append $rule.name)
+				}
 			} else {
-				# Closed steps receive args through the environment; module calls retain argv.
-				for cmd in $cmds {
-					let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use ((cmd-module $cmd.use) | to nuon);" }
-					let module_name = $cmd.use? | default "" | path parse | get stem
-					let invokes_module = ($module_name != "") and (($cmd.do == $module_name) or ($cmd.do | str starts-with $"($module_name) "))
-					let forwarded = if $invokes_module { format-cmd-args $use_stmt $cmd.do $all_tokens } else { "" }
-					let code = (with-env { SAYT_VERB_ARGS: $env_args } {
-						run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I ($_self_dir | path relpath $env.PWD) -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($forwarded)"
-					})
-					if $code != 0 { return $code }
-				}
-				0
-			}
-		}
-
-		$ran = $ran + 1
-		if $keep_going {
-			# Every cmd runs in a child nu, which has already shown its own
-			# error — nushell-level ones included — so a failure carrying an
-			# exit code adds only the rule line. An error raised in this
-			# process carries no exit code and no printed message, so its
-			# message rides the rule line.
-			let failure = try {
 				let code = (do $run_rule)
-				if $code == 0 { null } else { { code: $code, detail: "" } }
-			} catch { |e|
-				if ($e.exit_code? == null) {
-					{ code: 1, detail: $": ($e.msg)" }
-				} else {
-					{ code: $e.exit_code, detail: "" }
-				}
+				if $code != 0 { exit $code }
 			}
-			if $failure != null {
-				print -e $"sayt: rule '($rule.name)' failed \(exit ($failure.code))($failure.detail)"
-				$failed = ($failed | append $rule.name)
-			}
-		} else {
-			let code = (do $run_rule)
-			if $code != 0 { exit $code }
-		}
 
-		if ($rule.stop? | default false) { break }
+			if ($rule.stop? | default false) { break }
+		}
 	}
 
 	if ($failed | is-not-empty) {
@@ -238,4 +211,54 @@ export def --wrapped main [verb: string, ...args] {
 	hide-env --ignore-errors SAYT_PLATFORM
 	let args = ($args | each { |a| $a | into string })
 	run-rules (load-config) $verb ...$args
+}
+
+def run-rule [rule: record, verb: string, args: list, verb_config: record, resolved_platform: string, verb_default_platform: string] {
+	let cmds = $rule.cmds
+	# Verb-level args (`say.<verb>.args`) are all-or-nothing: applied
+	# only when the CLI passed nothing. Rule-level `rule.args`
+	# always apply (internal wiring).
+	let verb_args = if ($args | is-empty) and ($resolved_platform == $verb_default_platform) {
+		$verb_config.args? | default "" | str trim
+	} else { "" }
+	let rule_args = $rule.args? | default "" | str trim
+	let all_tokens = [
+		...(tokenize-configured-args $verb_args)
+		...(tokenize-configured-args $rule_args)
+		...($args | each { |a| {val: ($a | into string), quoted: false} })
+	]
+	let env_args = ($all_tokens | each { |t| quote-env-arg $t.val } | str join " ")
+
+	# The rule's cmds run in order and the first failing cmd ends the
+	# rule; it returns that cmd's exit code, 0 when all pass.
+	if ($cmds | length) == 1 {
+		# Single cmd: passthrough args
+		let cmd = $cmds | first
+		# cmd.use paths resolve against sayt's own dir, not the caller's CWD.
+		let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use ((cmd-module $cmd.use) | to nuon);" }
+		let args_str = (format-cmd-args $use_stmt $cmd.do $all_tokens)
+		run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I ($_self_dir | path relpath $env.PWD) -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($args_str)"
+	} else {
+		# Closed steps receive args through the environment; module calls retain argv.
+		for cmd in $cmds {
+			let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use ((cmd-module $cmd.use) | to nuon);" }
+			let module_name = $cmd.use? | default "" | path parse | get stem
+			let invokes_module = ($module_name != "") and (($cmd.do == $module_name) or ($cmd.do | str starts-with $"($module_name) "))
+			let forwarded = if $invokes_module { format-cmd-args $use_stmt $cmd.do $all_tokens } else { "" }
+			let code = (with-env { SAYT_VERB_ARGS: $env_args } {
+				run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I ($_self_dir | path relpath $env.PWD) -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($forwarded)"
+			})
+			if $code != 0 { return $code }
+		}
+		0
+	}
+}
+
+def rule-failure [run: closure] {
+	try {
+		let code = do $run
+		if $code == 0 { null } else { {code: $code, detail: ""} }
+	} catch { |e|
+		{code: ($e.exit_code? | default 1), detail: (if $e.exit_code? == null { $": ($e.msg)" } else { "" })}
+	}
 }
