@@ -7,14 +7,18 @@ services:
       args:
         SAYT_VERSION: *sayt_version
       dockerfile_inline: |
-        FROM chainguard/wolfi-base:latest@sha256:d59fd2d1d21e913b12a8d56064e9aaf61f818289bd18b17132a0c4fde2358cea
-        RUN apk add --no-cache zig 7zip
+        FROM chainguard/wolfi-base:latest@sha256:9925d3017788558fa8f27e8bb160b791e56202b60c91fbcc5c867de3175986c8
+        RUN apk add --no-cache 7zip
+        COPY --from=bonitao/lazybox:0.8.7@sha256:8d791aa3c9b6ee912aac18af698703a899dc007d677fa193489959c55c592bf4 /lazybox/ /root/.local/share/lazybox/
+        ENV PATH="/root/.local/bin:/root/.local/share/lazybox/bin:$$PATH"
+        ENV MISE_TRUSTED_CONFIG_PATHS="/src"
         WORKDIR /src
         COPY . ./
         ARG SAYT_VERSION
         RUN set -e; \
             version="$${SAYT_VERSION}"; \
-            zig build release -Drelease-version="$${version}"; \
+            mise install zig; \
+            mise exec -- zig build release -Drelease-version="$${version}"; \
             out="/srv/releases/download/$${version}"; \
             mkdir -p "$${out}"; \
             cp -a "zig-out/release/$${version}/." "$${out}/"

@@ -31,10 +31,12 @@ CMD ["true"]
 FROM ci AS integrate
 
 FROM chainguard/wolfi-base:latest@sha256:9925d3017788558fa8f27e8bb160b791e56202b60c91fbcc5c867de3175986c8 AS test-docker-image-build
-RUN apk add --no-cache zig
+COPY --from=bonitao/lazybox:0.8.7@sha256:8d791aa3c9b6ee912aac18af698703a899dc007d677fa193489959c55c592bf4 /lazybox/ /root/.local/share/lazybox/
+ENV PATH="/root/.local/bin:/root/.local/share/lazybox/bin:$PATH"
+ENV MISE_TRUSTED_CONFIG_PATHS="/src"
 WORKDIR /src
 COPY . ./
-RUN zig build -Doptimize=ReleaseSmall
+RUN mise install zig && mise exec -- zig build -Doptimize=ReleaseSmall
 
 FROM scratch AS test-docker-image
 ENV HOME="/root"
