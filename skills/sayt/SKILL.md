@@ -60,7 +60,7 @@ sayt does **not** invent new configuration formats: each verb runs the tool that
 
 ## Configuring sayt
 
-`.say.yaml` (or `.say.toml`, `.say.json`), `.say.cue` and `.say.nu` (a nushell script whose last value, a record, is merged in) unify with sayt's `config.cue`: one block for sayt itself (`self`) and one per verb, validated, with each verb's built-in behavior a default you can replace. `say.self.version` pins the sayt a repository expects; an invoked sayt of another version re-execs itself through the colocated `saytw` with `SAYT_VERSION` set to the pin, and `generate` on the pinned sayt rewrites the repository's own `saytw` and `saytw.ps1` when their default version lags the pin.
+The data files are layers, lowest first — `.say.json` (where a generator writes), `.say.nu` (a nushell script whose last value is a record), then `.say.yaml` / `.say.toml` — and a higher layer replaces what it names in a lower one, `null` removing it. The result unifies with `.say.cue` and sayt's `config.cue`, so a value `.say.cue` states cannot be overridden from a data file: one block for sayt itself (`self`) and one per verb, validated, with each verb's built-in behavior a default you can replace. `say.self.version` pins the sayt a repository expects; an invoked sayt of another version re-execs itself through the colocated `saytw` with `SAYT_VERSION` set to the pin, and `generate` on the pinned sayt rewrites the repository's own `saytw` and `saytw.ps1` when their default version lags the pin.
 
 **Rules.** `do:` under a verb replaces its built-in. Underneath, every verb is an ordered map of rules, each a list of commands:
 

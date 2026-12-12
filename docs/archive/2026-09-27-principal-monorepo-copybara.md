@@ -48,7 +48,7 @@ publishing a subset is the same act as releasing it.
 Sayt itself is published this way: the `sayt` workflow moves `plugins/sayt` to
 the root of `bonisoft3/sayt`, pins its composite-action references to
 `bonisoft3/sayt/...@<VERSION>`, stages `.mirror/cue.mod/module.cue` as
-`cue.mod/module.cue` and rewrites `bonisoft.org/plugins/sayt` imports to
+`cue.mod/module.cue` and rewrites `github.com/bonisoft3/sayt` imports to
 `github.com/bonisoft3/sayt`. Relocatability — every path relative, no
 repo-level roots — is what lets one `core.move` do the job.
 

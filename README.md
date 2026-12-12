@@ -266,8 +266,12 @@ Beyond syntax choice for simple declarative configuration, sayt offers advanced 
 
 Sayt discovers `.say.*` files. A project owns the glue that places generated
 configuration in those files, or selects a generated file explicitly.
-Conflicting values fail CUE validation. An explicit configuration selector
-loads only its selected files.
+The data files are layers, lowest first: `.say.json`, where a generator
+writes; `.say.nu`; then `.say.yaml`, `.say.yml` and `.say.toml`. A higher
+layer replaces what it names in a lower one, and `null` removes it. `.say.cue`
+joins sayt's schema instead: a value it states conflicts with a different one
+in any layer, and fails CUE validation. An explicit configuration selector
+loads only its selected files, as peers.
 `SAYT_CONFIG` supplies that selector to nested checker processes; an explicit
 `load-config --config` argument takes precedence.
 

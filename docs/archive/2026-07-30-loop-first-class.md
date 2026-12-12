@@ -19,12 +19,12 @@ cluster, users touch a terminal, developers turn the loop.
 - sayt publishes its role as the package, exactly like `mecha:cluster` and
   `omnishell:terminal`: file `plugins/sayt/loop.cue` declares
   `package loop`, so the product-facing import is **`sayt:loop`** —
-  in-monorepo `bonisoft.org/plugins/sayt:loop`, on the mirror
+  in-monorepo `github.com/bonisoft3/sayt:loop`, on the mirror
   `github.com/bonisoft3/sayt:loop`.
 - Pronto owns the roster by indirection: `plugins/pronto/loops/sayt.cue`
   (`package sayt`) re-exports the implementation, so consumers name the
   loop through pronto as **`pronto/loops:sayt`** — in-monorepo
-  `bonisoft.org/plugins/pronto/loops:sayt`, externally
+  `github.com/bonisoft3/pronto/loops:sayt`, externally
   `github.com/bonisoft3/pronto/loops:sayt` once pronto mirrors. A
   different loop (a bazel-loop, a gha-loop) is one more re-export file.
 - Copybara: sayt's existing mirror carries loop.cue automatically (path

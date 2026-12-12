@@ -25,9 +25,44 @@ export def "path relpath" [base: string] {
 	if ($result | is-empty) { "." } else { $result | path join }
 }
 
+def say-nu [file: string, trail: string]: nothing -> string {
+	let loader = $say_nu_loader | str replace --all SAY_NU ($file | to nuon) | str replace LIBDIRS ([$_self_dir] | to nuon)
+	vrun --trail=$trail nu -n -c $loader
+}
+
+def cue-stdin [...args]: any -> any {
+	if (verbosity) != "quiet" { print -e -n "echo | " }
+	$in | run-cue export ...$args --out json | from json
+}
+
+# The data layers, lowest first, folded into one: a generator's .say.json,
+# then .say.nu, then the files a person writes as data. The fold is JSON Merge
+# Patch (RFC 7396) with null kept as a value, for the schema to act on.
+def fold-layers [layers: list<record>]: nothing -> record {
+	$layers | each { |layer|
+		match $layer.kind {
+			"nu" => (say-nu $layer.files.0 "\n" | from json)
+			_ => (null | cue-stdin ...$layer.files -)
+		}
+	} | reduce { |layer, below| $below | merge deep --strategy overwrite $layer }
+}
+
+# An explicit selector loads the files it names as peers. Without one the
+# .say.* data files are layers, each replacing what it names in the one below,
+# and the result meets config.cue and .say.cue once, as concrete data.
 export def load-config [--config: string] {
-	let config = $config | default ($env.SAYT_CONFIG? | default ".say.{cue,yaml,yml,json,toml,nu}")
+	let selector = $config | default $env.SAYT_CONFIG?
 	let default = $_self_dir | path join "config.cue" | path relpath $env.PWD
+	if $selector == null {
+		let layers = [[kind exts]; [generated [json]] [nu [nu]] [authored [yaml yml toml]]]
+			| each { |l| {kind: $l.kind, files: ($l.exts | each { |e| $".say.($e)" } | where { |f| ($f | path expand | path type) == "file" })} }
+			| where { |l| $l.files | is-not-empty }
+		if ($layers | length) > 1 {
+			let schema = [.say.cue] | where { |f| ($f | path expand | path type) == "file" } | append $default
+			return (fold-layers $layers | to json | cue-stdin ...$schema "json:" -)
+		}
+	}
+	let config = $selector | default ".say.{cue,yaml,yml,json,toml,nu}"
 	let found = if ($config | path exists) and (($config | path expand | path type) == "file") {
 		[($config | path expand)]
 	} else {

@@ -32,7 +32,7 @@ Sayt is nushell driven by a CUE schema, launched by a small zig binary that fetc
 
 **Own lifecycle** — `.say.cue` (lint: the version pin shared by `VERSION`, `saytw`, `saytw.ps1`, `compose.yaml`, `config.cue` and the plugin manifests, plus the buildkit digest shared by the integrate action and `cd.yml`); `.vscode/tasks.json` (build: `zig build`; test: `zig build test`, then every `*_test.nu`); `compose.yaml` + `Dockerfile` (the integrate graph, below); `.sayt.verify.nu` (verify: install the published wrapper into a temp `HOME`, smoke-test the binary, check that a `v0.2.0` pin downgrades); `.goreleaser.yaml` (zig builder, seven targets, ghcr images); `cliff.toml`; `.github/workflows/cd.yml` (on a tag: publish the CUE module, then `./sayt.sh release --changelog --clean`; on main, the same with `--snapshot`).
 
-**Distribution** — `.mirror/cue.mod/module.cue`, staged by copybara as the mirror's `cue.mod/module.cue`; `.github/actions/sayt/*`, the composite actions; `.claude-plugin/`, `skills/`, `agents/`, the Claude Code plugin; `docs/`, the index, decisions and archive.
+**Distribution** — `cue.mod/module.cue`, the module the mirror publishes; `.github/actions/sayt/*`, the composite actions; `.claude-plugin/`, `skills/`, `agents/`, the Claude Code plugin; `docs/`, the index, decisions and archive.
 
 ## Running the tests
 

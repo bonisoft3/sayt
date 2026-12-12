@@ -1,12 +1,14 @@
 use std/assert
 
 const source = (path self | path dirname)
+# Fixtures import bayt, which the directory above sayt's own module resolves.
+const workspace = (path self | path dirname | path dirname)
 const fingerprint = (path self | path dirname | path join "../bayt/runtime/fingerprint.nu" | path expand)
 
 def main [] {
 	# These read a rule's output to tell which rule ran; below verbose it goes to a log.
 	$env.SAYT_VERBOSITY = "verbose"
-	let fixture = mktemp -d --tmpdir-path $source
+	let fixture = mktemp -d --tmpdir-path $workspace
 	mkdir ($fixture | path join ".bayt")
 	{version: "3", tasks: {"bayt:generate": {dir: "..", cmds: ["nu generate.nu"]}, "bayt:action": {dir: "..", cmds: ["echo OLD_GRAPH"]}}} | to yaml | save ($fixture | path join ".bayt/Taskfile.yml")
 	{version: "3", tasks: {"bayt:generate": {dir: "..", cmds: ["nu generate.nu"]}, "bayt:action": {dir: "..", cmds: ["echo NEW_GRAPH"]}}} | to yaml | save ($fixture | path join "next.yaml")
@@ -45,7 +47,7 @@ def main [] {
 }
 
 def test_cached_invocations [] {
-	let fixture = mktemp -d --tmpdir-path $source
+	let fixture = mktemp -d --tmpdir-path $workspace
 	mkdir ($fixture | path join ".bayt")
 	{say: {test: {do: "print LEAF", rulemap: {other: {platform: "other", stop: true, cmds: [{do: "print OTHER"}]}}}}} | to yaml | save ($fixture | path join ".bayt/checks.yaml")
 	{name: "test", dir: "", srcs: {globs: [".bayt/checks.yaml"], exclude: []}, outs: {globs: [], exclude: []}, state: {globs: []}, chainedDeps: [], cmds: []} | to json | save ($fixture | path join ".bayt/bayt.test.json")
@@ -67,7 +69,7 @@ def test_cached_invocations [] {
 # generate `sayt build` runs first and each reran the other; generate's leaf
 # hides the platform either way, so the two are one run.
 def test_generate_invocation [] {
-	let fixture = mktemp -d --tmpdir-path $source
+	let fixture = mktemp -d --tmpdir-path $workspace
 	mkdir ($fixture | path join ".bayt")
 	'print $"INVOCATION=($env.BAYT_INVOCATION)"' | save ($fixture | path join "show.nu")
 	{version: "3", tasks: {"bayt:generate": {dir: "..", cmds: ["nu show.nu"]}, "bayt:test": {dir: "..", cmds: ["nu show.nu"]}}} | to yaml | save ($fixture | path join ".bayt/Taskfile.yml")
@@ -94,7 +96,7 @@ def test_generate_invocation [] {
 # End to end, both ways: a bare generate and the dependency's generate find
 # each other's stamp up to date.
 def test_bare_generate_shares_the_dep_stamp [] {
-	let fixture = mktemp -d --tmpdir-path $source
+	let fixture = mktemp -d --tmpdir-path $workspace
 	mkdir ($fixture | path join ".bayt")
 	{say: {generate: {rulemap: {"auto-cue": null, "auto-gomplate": null, "auto-bayt": null, builtin: {stop: true, cmds: [{do: "print GENERATED"}]}}}}} | to yaml | save ($fixture | path join ".bayt/checks.yaml")
 	{name: "generate", dir: "", srcs: {globs: [".bayt/checks.yaml"], exclude: []}, outs: {globs: [], exclude: []}, state: {globs: []}, chainedDeps: [], cmds: []} | to json | save ($fixture | path join ".bayt/bayt.generate.json")
@@ -113,7 +115,7 @@ def test_bare_generate_shares_the_dep_stamp [] {
 }
 
 def test_missing_checks [] {
-	let fixture = mktemp -d --tmpdir-path $source
+	let fixture = mktemp -d --tmpdir-path $workspace
 	let result = (do { cd $fixture; ^nu -c $"use ($source)/task-leaf.nu; task-leaf test" } | complete)
 	rm -rf $fixture
 	assert not equal $result.exit_code 0
@@ -121,7 +123,7 @@ def test_missing_checks [] {
 }
 
 def test_repairs_checks [] {
-	let fixture = mktemp -d --tmpdir-path $source
+	let fixture = mktemp -d --tmpdir-path $workspace
 	let leaf = $'nu -c "use ($source)/task-leaf.nu; task-leaf test"'
 	{
 		name: ($fixture | path basename), dir: ".", activate: ""
@@ -130,7 +132,7 @@ def test_repairs_checks [] {
 	} | to json | save ($fixture | path join "bayt.json")
 	'@extern(embed)
 package fixture
-import bayt "bonisoft.org/plugins/bayt/core:bayt"
+import bayt "github.com/bonisoft3/bayt/core:bayt"
 data: _ @embed(file="bayt.json")
 project: bayt.#project & data
 depManifestsIn: {[string]: _}
@@ -146,7 +148,7 @@ _render: bayt.#render & {project: project, depManifests: depManifestsIn}
 }
 
 def test_generation_uses_refreshed_rules [] {
-	let fixture = mktemp -d --tmpdir-path $source
+	let fixture = mktemp -d --tmpdir-path $workspace
 	mkdir ($fixture | path join ".bayt")
 	let rules = {"auto-cue": null, "auto-gomplate": null, "auto-bayt": null, builtin: {stop: false, cmds: [{do: "cp next.yaml .bayt/checks.yaml"}]}}
 	{say: {generate: {rulemap: $rules}}} | to yaml | save ($fixture | path join ".bayt/checks.yaml")
