@@ -248,7 +248,7 @@ export def --wrapped main [
 		# compose-path only, never a bake input.
 		let session_env = $session.env
 
-		let tmpdir = (^mktemp -d | str trim)
+		let tmpdir = (mktemp -t -d)
 		let flat_compose = $"($tmpdir)/compose.yaml"
 
 		# Invocation-local vars merged over the session ABI. DOCKER_HOST_TCP
