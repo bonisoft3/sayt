@@ -3,6 +3,7 @@
 # and rule-level args, generate's file semantics).
 use tools.nu [run-nu run-nu-named quote-env-arg tokenize-configured-args render-rule-token]
 use config.nu [load-config "path relpath"]
+use incremental.nu [incremental-test]
 
 const _self_dir = (path self | path dirname)
 
@@ -214,7 +215,6 @@ export def --wrapped main [verb: string, ...args] {
 }
 
 def run-rule [rule: record, verb: string, args: list, verb_config: record, resolved_platform: string, verb_default_platform: string] {
-	let cmds = $rule.cmds
 	# Verb-level args (`say.<verb>.args`) are all-or-nothing: applied
 	# only when the CLI passed nothing. Rule-level `rule.args`
 	# always apply (internal wiring).
@@ -227,6 +227,14 @@ def run-rule [rule: record, verb: string, args: list, verb_config: record, resol
 		...(tokenize-configured-args $rule_args)
 		...($args | each { |a| {val: ($a | into string), quoted: false} })
 	]
+	if $verb == 'test' and $rule.incremental? != null {
+		return (incremental-test $rule $all_tokens $resolved_platform {|| run-commands $rule $verb $all_tokens })
+	}
+	run-commands $rule $verb $all_tokens
+}
+
+def run-commands [rule: record, verb: string, all_tokens: list] {
+	let cmds = $rule.cmds
 	let env_args = ($all_tokens | each { |t| quote-env-arg $t.val } | str join " ")
 
 	# The rule's cmds run in order and the first failing cmd ends the

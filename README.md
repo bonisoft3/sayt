@@ -336,6 +336,26 @@ say:
 
 Set `jobs: 4` on a verb to run up to four independent rules of the same priority concurrently. Priority groups finish before the next group starts; commands within each rule remain ordered and stop on failure. Parallel execution reports all failures in the current group, then stops unless `keep_going: true`. Active rules with `stop: true` are rejected before execution, so remove the builtin rule or set its `stop` to `false`. The default `jobs: 1` keeps sequential execution.
 
+For deterministic `test` rules, declare all inputs to skip the command on an unchanged repeat:
+
+```yaml
+say:
+  test:
+    rulemap:
+      builtin: null
+      economy:
+        incremental:
+          inputs: ["src/economy/**", "tests/shared/**", "tests/economy.nu"]
+          env: [TEST_MODE]
+        cmds: [{do: "nu tests/economy.nu"}]
+```
+
+Sayt reports `cached` or why the rule runs. `SAYT_TEST_FORCE=1 ./saytw test` runs all selected rules and refreshes successes. Rules without `incremental` always run. A hit still honors `stop` and priority order.
+
+Use Nushell globs relative to the project. Include the test runner, fixtures, dependency locks and environment variables it reads. Sayt does not infer dependencies or restore outputs. Leave rules that depend on time, services or undeclared state uncached. Each pattern must match a file; missing matches, unreadable files and matched symlinks cause a run.
+
+Sayt keeps a local digest per working directory and rule under Nushell's cache directory (`sayt/test-v1`). It covers file paths and contents, declared environment values, the rule, effective arguments, platform, OS, architecture, Sayt and Nu versions, and local `mise.lock`, `mise.toml`, `.mise.toml` and `.tool-versions` when present. A run replaces a previous success only if every command passes and the inputs still match afterward.
+
 Rules are evaluated in `priority` order (lower first, default 0). You can override, extend, or remove built-in rules by referencing their key in the rulemap:
 
 ```yaml
