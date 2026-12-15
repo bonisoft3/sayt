@@ -4,6 +4,7 @@
 # Requires: Docker
 
 use std/assert
+use docker-bridge.nu
 
 # Pinned alpine image for reproducible builds
 const alpine_image = "alpine@sha256:5405e8f36ce1878720f71217d664aa3dea32e5e5df11acbf07fc78ef5661465b"
@@ -14,6 +15,7 @@ def main [] {
     $env.TEST_DIR = setup_test_environment
 
     try {
+        test_bridge_ports
         test_commit_in_temp_git_repo
         test_success_cleans_up
         test_failure_leaves_containers
@@ -28,6 +30,28 @@ def main [] {
     }
 
     cleanup_test_environment
+}
+
+def test_bridge_ports [] {
+    let results = (0..1 | par-each {
+        try { {session: (docker-bridge up --socat)} } catch {|err| {failure: $err.msg} }
+    })
+    let sessions = ($results | get -o session | compact)
+    let failures = ($results | get -o failure | compact)
+    if ($failures | is-not-empty) {
+        for session in $sessions { docker-bridge down $session }
+        error make {msg: ($failures | str join (char nl))}
+    }
+
+    docker-bridge down $sessions.0
+    let survivor = $sessions.1
+    let url = ($survivor.env.DOCKER_HOST_TCP | str replace "tcp:" "http:")
+    let ping = (do { ^docker exec $survivor.socat_container_id wget -T 3 -qO- $"($url)/_ping" } | complete)
+    docker-bridge down $survivor
+
+    assert not equal $sessions.0.env.DOCKER_HOST_TCP $survivor.env.DOCKER_HOST_TCP
+    assert equal $ping.exit_code 0 $ping.stderr
+    assert equal ($ping.stdout | str trim) "OK"
 }
 
 def test_commit_in_temp_git_repo [] {

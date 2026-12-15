@@ -163,7 +163,7 @@ export def --wrapped main [
 	--no-build        # skip build; `compose up --no-build` (images must pre-exist)
 	--no-up           # stop after the build (don't compose up). `--bake --no-up` = the envelope: the test runs in the bake RUN and bake's exit code is the verdict.
 	--with-docker     # a build RUN gets the host daemon over the docker bridge (socat tcp) — ability to run containers
-	--docker-bridge-port: int = 0  # force the docker bridge onto this port (0 = any free one near 2375)
+	--docker-bridge-port: int = 0  # force the docker bridge onto this port (0 = kernel-assigned)
 	--with-buildx     # inject the host buildx builder into a build RUN — ability to bake (implies --with-docker)
 	--with-kube       # collect host kubeconfig into the sandbox (KUBECONFIG_DATA)
 	--with-testcontainers  # provision testcontainers: reachable daemon + host override

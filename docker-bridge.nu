@@ -359,6 +359,19 @@ export def bridge-ip [--builder: string = ""]: nothing -> string {
 	resolve-bridge-ip (gateway-ip --builder=$builder) (uname | get kernel-name)
 }
 
+# Host networking shares the socket table with other sessions. Only PID 1
+# in this container owns the listener this session may hand to a bake.
+def listener-port [id: string] {
+	for _ in 1..30 {
+		let probe = (do { ^docker exec $id netstat -lntp } | complete)
+		if $probe.exit_code != 0 { error make {msg: ($probe.stderr | str trim)} }
+		let sockets = ($probe.stdout | lines | parse -r ':(?<port>[0-9]+)\s+\S+\s+LISTEN\s+1/socat\s*$')
+		if ($sockets | is-not-empty) { return ($sockets | first | get port | into int) }
+		sleep 100ms
+	}
+	error make {msg: $"docker bridge ($id) did not start listening"}
+}
+
 # Open a docker bridge, collecting only the explicitly requested facilities —
 # one boolean flag per capability, no inference (this is the mechanism layer;
 # policy lives in the caller). The one implication is `builder ⇒ socat`: the
@@ -371,7 +384,7 @@ export def up [
 	--auth                  # host registry creds          → DOCKER_AUTH_CONFIG
 	--builder: string = ""  # host buildx builder name      → BUILDX_*/CACHE_SCOPE* (implies --socat)
 	--socat                 # bridge host docker sock → tcp  → DOCKER_HOST_TCP
-	--port: int = 0         # force the tcp listener onto this port; 0 = any free one near 2375
+	--port: int = 0         # force the tcp listener onto this port; 0 = kernel-assigned
 	--kube                  # host kubeconfig               → KUBECONFIG_DATA
 	--testcontainers        # testcontainers host override   → TESTCONTAINERS_HOST_OVERRIDE
 	--gha                   # forward GHA cache env          → ACTIONS_*
@@ -384,14 +397,17 @@ export def up [
 		gateway-ip --builder=$builder
 	} else { "" }
 	let bridge = if $socat_on {
-		let bridge_port = if $port == 0 { (port 2375) } else { $port }
+		# Build containers dial the Docker gateway from their own network namespace.
+		let b_ip = (resolve-bridge-ip $gw (uname | get kernel-name))
 		let socat_img = (load-image --builder=$builder "alpine/socat:1.8.0.0@sha256:a6be4c0262b339c53ddad723cdd178a1a13271e1137c65e27f90a08c16de02b8")
 		# -t: a hijacked exec stream half-closes while its other half still
 		# carries buildx's session; socat's 0.5s default would cut it.
-		let id = (docker run -d --pull=never -v //var/run/docker.sock:/var/run/docker.sock --network=host $socat_img -d0 -t 86400 $"TCP-LISTEN:($bridge_port),fork,backlog=1024,reuseaddr" UNIX-CONNECT:/var/run/docker.sock)
-		# The consumer is a build RUN, dialing from its own netns: only the
-		# gateway routes there. The host's own address need not.
-		let b_ip = (resolve-bridge-ip $gw (uname | get kernel-name))
+		let id = (docker run -d --pull=never -v //var/run/docker.sock:/var/run/docker.sock --network=host $socat_img -d0 -t 86400 $"TCP-LISTEN:($port),bind=($b_ip),fork,backlog=1024,reuseaddr" UNIX-CONNECT:/var/run/docker.sock)
+		let bridge_port = try { listener-port $id } catch {|err|
+			^docker logs $id | print -e
+			^docker rm -f $id | ignore
+			error make $err.raw
+		}
 		{id: $id, docker_host: $"tcp://($b_ip):($bridge_port)"}
 	} else {
 		{id: "", docker_host: "unix:///var/run/docker.sock"}
