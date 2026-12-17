@@ -381,12 +381,7 @@ def --wrapped dispatch [config: record, verb: string, ...args] {
 	# --platform is excluded (own SAYT_PLATFORM); upsert collapses a flag set in
 	# both config and CLI to one key.
 	let flags = ($verb_flags | split row " ") | append ($self_flags | split row " ") | append $args
-	let flag_env = $flags | where { |a| ($a | str starts-with "--") and (not ($a | str starts-with "--platform")) } | reduce --fold {} { |a, acc|
-		let parts = ($a | str replace --regex '^--' '' | split row '=')
-		let name = ($parts | first)
-		let value = if ($parts | length) > 1 { $parts | skip 1 | str join '=' } else { "true" }
-		if ($name | is-empty) { $acc } else { $acc | upsert ($"SAY_($verb)_ARGS_($name)" | str uppercase | str replace --all '-' '_') $value }
-	}
+	let flag_env = (rulemap flag-env $verb $flags)
 	with-env ({SAYT_PLATFORM: $resolved_platform} | merge $flag_env) {
 		run-verb $config $verb ...$args
 	}

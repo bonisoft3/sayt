@@ -13,6 +13,7 @@ def main [] {
 
 	test_generate_runs_all_rules
 	test_generate_force_flag
+	test_generate_flag_is_not_a_selector
 	test_generate_flag_value
 	test_config_flags_default_forwards_to_verb
 	test_generate_file_filtering
@@ -78,6 +79,33 @@ def test_generate_force_flag [] {
 	rm -rf $tmpdir
 }
 
+# generate's positional args are output files checked to exist after the
+# rules run; a mirrored `--flag` checked that way failed the verb with
+# "Failed to generate --force" after every rule had succeeded.
+def test_generate_flag_is_not_a_selector [] {
+	print "test generate --force is not an output selector..."
+	let tmpdir = (mktemp -d)
+	'say:
+  generate:
+    rulemap:
+      auto-gomplate: null
+      auto-cue: null
+      gen-a:
+        cmds:
+          - do: "\"a\" | save --force a.txt"
+            outputs:
+              - a.txt
+' | save ($tmpdir | path join ".say.yaml")
+	let bare = (do { nu sayt.nu -d $tmpdir generate --force } | complete)
+	assert equal $bare.exit_code 0 $bare.stderr
+	let selected = (do { nu sayt.nu -d $tmpdir generate --force a.txt } | complete)
+	assert equal $selected.exit_code 0 $selected.stderr
+	let missing = (do { nu sayt.nu -d $tmpdir generate --force missing.txt } | complete)
+	assert ($missing.exit_code != 0) "a missing selector must still fail with --force"
+	assert ($missing.stderr | str contains "Failed to generate missing.txt") $missing.stderr
+	rm -rf $tmpdir
+}
+
 def test_generate_flag_value [] {
 	print "test generate --flag=value carries the value into SAY_GENERATE_ARGS_FLAG..."
 	# A rule that needs a value, such as the browser release's Pages prefix,
@@ -93,6 +121,10 @@ def test_generate_flag_value [] {
           - do: "print $env.SAY_GENERATE_ARGS_BASE?"
 ' | save ($tmpdir | path join ".say.yaml")
 	let result = (do { nu sayt.nu -d $tmpdir generate --base=/truco } | complete)
+	assert equal $result.exit_code 0 $result.stderr
+	let direct = (do { nu sayt.nu -d $tmpdir --script rulemap.nu -- generate --base=/direct } | complete)
+	assert equal $direct.exit_code 0 $direct.stderr
+	assert ($direct.stdout | str contains "/direct") $direct.stdout
 	assert ($result.stdout | str contains "/truco") $"expected /truco from --base=/truco, got: ($result.stdout) ($result.stderr)"
 	rm -rf $tmpdir
 }

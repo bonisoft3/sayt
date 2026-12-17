@@ -83,6 +83,15 @@ def format-cmd-args [use_stmt: string, cmd_do: string, tokens: list<record>]: no
 	[...$sub_words ...$rest_words] | str join " "
 }
 
+export def flag-env [verb: string, flags: list] {
+	$flags | where { |a| ($a | str starts-with "--") and (not ($a | str starts-with "--platform")) } | reduce --fold {} { |a, acc|
+		let parts = ($a | str replace --regex '^--' '' | split row '=')
+		let name = ($parts | first)
+		let value = if ($parts | length) > 1 { $parts | skip 1 | str join '=' } else { "true" }
+		if ($name | is-empty) { $acc } else { $acc | upsert ($"SAY_($verb)_ARGS_($name)" | str uppercase | str replace --all '-' '_') $value }
+	}
+}
+
 export def --wrapped run-rules [config: record, verb: string, ...args] {
 	let verb_config = $config.say? | default {} | get -o $verb | default {}
 	let rules = $verb_config.rules? | default []
@@ -112,6 +121,10 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 
 	let rules = if ($targeted_rules | is-empty) { $rules } else { $targeted_rules }
 
+	# Both --flag and --flag=value travel through SAY_GENERATE_ARGS_*.
+	# Only positional names narrow the run and get checked afterwards.
+	let args = if $verb == "generate" { $args | where { |a| not ($a | str starts-with "--") } } else { $args }
+
 	# Args naming declared rule outputs narrow the run to those rules
 	# (no rule declares a match → all rules run).
 	let rules = if ($args | is-not-empty) {
@@ -124,9 +137,6 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 		if ($filtered | is-empty) { $rules } else { $filtered }
 	} else { $rules }
 
-	# generate's args are output selectors: consumed above, never cmd
-	# args (user rule dos are closed statements), validated to exist
-	# after the rules run.
 	let selectors = if $verb == "generate" { $args } else { [] }
 	let args = if $verb == "generate" { [] } else { $args }
 
@@ -210,6 +220,7 @@ def --wrapped run-cmd [name: string, module: bool, ...args]: nothing -> int {
 export def --wrapped main [verb: string, ...args] {
 	hide-env --ignore-errors SAYT_PLATFORM
 	let args = ($args | each { |a| $a | into string })
+	if $verb == "generate" { load-env (flag-env $verb $args) }
 	run-rules (load-config) $verb ...$args
 }
 
