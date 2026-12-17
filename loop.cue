@@ -50,6 +50,7 @@ import (
 					(name): {
 						priority?: int
 						if c.priority != _|_ {priority: c.priority}
+						if c.unit != _|_ {unit: c.unit}
 						cmds: [for d in c.cmds {do: d}]
 					}
 				}
@@ -80,7 +81,13 @@ import (
 		// skipped under --snapshot, which is what "build only" means.
 		verbs: [string]: {verb: "setup" | "generate" | "build" | "launch" | "release", cmds: [...string], note: string, platform?: string, publish: *[] | [...string]}
 		verbs: {}
-		checks: [string]: {verb: "lint" | "test" | "integrate", cmds: [...string], note: string, priority?: int}
+		checks: [string]: {
+			verb:      "lint" | "test" | "integrate"
+			cmds:      [...string]
+			note:      string
+			priority?: int
+			if verb == "test" {unit?: {files: [...string], seeded?: bool}}
+		}
 		checks: {}
 
 		sayYaml: {

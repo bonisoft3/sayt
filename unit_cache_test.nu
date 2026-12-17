@@ -1,0 +1,113 @@
+use std/assert
+
+const source = (path self | path dirname)
+const runtime = (path self | path dirname | path join ../bayt/runtime | path expand)
+
+def main [] {
+	let fixture = (mktemp -d --tmpdir-path ($source | path dirname))
+	let app = ($fixture | path join "app")
+	mkdir ($app | path join ".bayt") ($app | path join ".pronto/bayt")
+	do {
+		cd $app
+		hide-env -i BAYT_CACHE_URL BAYT_CACHE_REGISTRY BAYT_CACHE_REMOTE BAYT_UNIT_KEYS BAYT_UNIT_GROUPS
+		$env.BAYT_CACHE_DIR = ($fixture | path join "cache")
+		$env.SAYT_VERBOSITY = "verbose"
+		$env.BATTERY_SEED = "alpha"
+		$env.BAYT_CACHE_ENABLED = "true"
+		"{}" | save .pronto/bayt/project.json
+		for name in [one two shared] { "a" | save $"($name).txt" }
+		let rules = {
+			builtin: {stop: false, cmds: []}
+			one: {unit: {files: ["one.txt"]}, cmds: [{do: "print FIRST"}]}
+			two: {unit: {files: ["two.txt"], seeded: false}, cmds: [{do: "if ('fail' | path exists) { exit 7 }; print SECOND"}]}
+		}
+		{say: {test: {jobs: 2, rulemap: $rules}}} | to yaml | save .bayt/checks.yaml
+		{
+			name: test, project: app, dir: ".", srcs: {globs: ["*.txt" ".bayt/checks.yaml"], exclude: []}
+			outs: {globs: [], exclude: []}, state: {globs: []}, chainedDeps: [], cmds: []
+		} | to json | save .bayt/bayt.test.json
+		let fp = $"nu '($runtime)/fingerprint.nu' --manifest .bayt/bayt.test.json --stamp-file .task/bayt/test.hash"
+		let cmd = $'nu "($runtime)/cache.nu" run --manifest .bayt/bayt.test.json -- nu -c "use ($source)/task-leaf.nu; task-leaf test"'
+		{version: "3", tasks: {"bayt:test": {dir: "..", status: [$fp], cmds: [
+			$cmd, {defer: $"{{if not .EXIT_CODE}}($fp) --update-stamp{{end}}"}
+		]}}} | to yaml | save .bayt/Taskfile.yml
+		let cold = (run-test)
+		assert ($cold.stdout | str contains FIRST) $cold.stdout
+		assert ($cold.stdout | str contains SECOND) $cold.stdout
+		let warm = (run-test)
+		assert ($warm.stderr | str contains "up to date") $warm.stderr
+
+		# Only the success records travel between CI workspaces.
+		mv .task/bayt/units ../units
+		rm -rf .task $env.BAYT_CACHE_DIR
+		mkdir .task/bayt
+		mv ../units .task/bayt/units
+		let restored = (run-test)
+		for name in [one two] { assert ($restored.stderr | str contains $"HIT test/($name)") $restored.stderr }
+		$env.BATTERY_SEED = "beta"
+		let seeded = (run-test)
+		assert ($seeded.stdout | str contains FIRST) $seeded.stdout
+		assert ($seeded.stderr | str contains "HIT test/two") $seeded.stderr
+		"b" | save -f two.txt
+		touch fail
+		for _ in 1..2 {
+			let red = (run-test --fail)
+			assert ($red.stderr | str contains "HIT test/one") $red.stderr
+		}
+		rm fail
+		let retried = (run-test)
+		assert ($retried.stdout | str contains SECOND) $retried.stdout
+		assert ($retried.stderr | str contains "HIT test/one") $retried.stderr
+		"b" | save -f shared.txt
+		let shared = (run-test)
+		assert ($shared.stdout | str contains FIRST) $shared.stdout
+		assert ($shared.stdout | str contains SECOND) $shared.stdout
+		touch fail
+		with-env {BAYT_CACHE_ENABLED: "false"} { run-test --fail | ignore }
+		run-test --fail | ignore
+		rm fail
+		run-test | ignore
+		let forced = (with-env {BAYT_CACHE_ENABLED: "false"} { run-test })
+		assert ($forced.stdout | str contains FIRST) $forced.stdout
+		assert ($forced.stdout | str contains SECOND) $forced.stdout
+		test-direct
+	}
+	rm -rf $fixture
+}
+
+def run-test [--fail] {
+	let result = (do { ^nu --no-config-file -c $"use ($source)/bayt-task.nu; bayt-task test" } | complete)
+	assert equal ($result.exit_code != 0) $fail $result.stderr
+	$result
+}
+
+
+def test-direct [] {
+	let config = {
+		unitCache: {runtime: ($runtime | path join "cache.nu"), root: ".", sources: ["*.txt"], entrypoints: '^[a-z]+\.txt$'}
+		rules: [
+			{name: first, unit: {seeded: false}, cmds: [{do: "print one.txt"}]}
+			{name: second, unit: {seeded: true}, cmds: [{do: "print two.txt"}]}
+			{name: checkout, cmds: [{do: "print ALWAYS"}]}
+		]
+	}
+	{say: {test: $config, integrate: $config}} | to json | save config.json
+	let run = {|verb|
+		let code = ($"use ($source)/rulemap.nu run-rules; " + 'cd app; run-rules (open config.json) ' + $verb)
+		let result = (do { cd ..; ^nu --no-config-file -c $code } | complete)
+		assert equal $result.exit_code 0 $result.stderr
+		$result
+	}
+	let cold = (do $run test)
+	assert ($cold.stdout | str contains one.txt) $cold.stdout
+	"c" | save -f one.txt
+	let changed = (do $run test)
+	assert ($changed.stdout | str contains one.txt) $changed.stdout
+	assert ($changed.stderr | str contains "HIT test/second") $changed.stderr
+	assert ($changed.stdout | str contains ALWAYS) $changed.stdout
+	for _ in 1..2 {
+		let result = (do $run integrate)
+		assert ($result.stdout | str contains one.txt) $result.stdout
+		assert ($result.stdout | str contains two.txt) $result.stdout
+	}
+}

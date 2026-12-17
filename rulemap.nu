@@ -148,6 +148,10 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 	# Rules that ran: not those skipped by an earlier `stop` or holding no cmds.
 	mut ran = 0
 
+	let keys = if $verb == "test" and ($env.BAYT_CACHE_ENABLED? != "false") {
+		unit-keys $verb_config $rules $resolved_platform $args
+	} else { {} }
+	hide-env -i BAYT_UNIT_KEYS BAYT_UNIT_GROUPS
 	let jobs = $verb_config.jobs? | default 1
 	if $jobs > 1 {
 		if ($rules | any { |rule| $rule.stop? | default false }) {
@@ -158,7 +162,7 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 		for priority in $priorities {
 			let group = $active | where { |rule| ($rule.priority? | default 0) == $priority }
 			let results = $group | par-each --threads $jobs --keep-order { |rule|
-				let failure = rule-failure {|| run-rule $rule $verb $args $verb_config $resolved_platform $verb_default_platform }
+				let failure = rule-failure {|| run-cached-rule $keys $rule $verb $args $verb_config $resolved_platform $verb_default_platform }
 				{name: $rule.name, failure: $failure}
 			}
 			$ran = $ran + ($results | length)
@@ -175,7 +179,7 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 			let cmds = $rule.cmds? | default []
 			if ($cmds | is-empty) { continue }
 
-			let run_rule = {|| run-rule $rule $verb $args $verb_config $resolved_platform $verb_default_platform }
+			let run_rule = {|| run-cached-rule $keys $rule $verb $args $verb_config $resolved_platform $verb_default_platform }
 
 			$ran = $ran + 1
 			if $keep_going {
@@ -222,6 +226,51 @@ export def --wrapped main [verb: string, ...args] {
 	let args = ($args | each { |a| $a | into string })
 	if $verb == "generate" { load-env (flag-env $verb $args) }
 	run-rules (load-config) $verb ...$args
+}
+
+def unit-keys [config: record, rules: list, platform: string, args: list] {
+	let cfg = $config.unitCache?
+	let leaf = ($env.SAYT_CONFIG? == ".bayt/checks.yaml") and ($env.BAYT_UNIT_KEYS? != null)
+	if $cfg == null and not $leaf { return {} }
+	let groups = ($rules | where {|r| ($r.cmds? | is-not-empty) and ($leaf or $r.unit? != null) })
+	if ($groups | is-empty) { return {} }
+	let roots = if $leaf {
+		$env.BAYT_UNIT_KEYS | from json
+	} else {
+		let request = ($groups | each {|r|
+			let files = if $cfg.entrypoints? == null { [] } else {
+				$r.cmds | get do | str join " " | split row " "
+				| where {|arg| $arg =~ $cfg.entrypoints }
+				| each {|arg| $arg | path expand | path relative-to ($cfg.root | path expand) | str replace -a '\' '/' }
+			}
+			{name: $r.name, seeded: ($r.unit.seeded? | default true), files: ($files ++ ($r.unit.files? | default []))}
+		})
+		$request | to json -r | ^$nu.current-exe --no-config-file --stdin $cfg.runtime unit-keys $cfg.root ...$cfg.sources | from json
+	}
+	$groups | where {|r| $r.name in $roots } | each {|r|
+		let key = ([($roots | get $r.name) $platform $args $config.args? $r] | to json -r | hash sha256)
+		{$r.name: $key}
+	} | into record
+}
+
+def run-cached-rule [keys: record, rule: record, verb: string, args: list, config: record, platform: string, default_platform: string] {
+	let key = ($keys | get -o ([$rule.name] | into cell-path))
+	let dir = ($env.PWD | path join .task bayt units)
+	let stamp = ($dir | path join ($rule.name | hash sha256))
+	if $verb == "test" and ($env.BAYT_CACHE_ENABLED? == "false") { rm -f $stamp }
+	if $key == null { return (run-rule $rule $verb $args $config $platform $default_platform) }
+	if ($stamp | path exists) and (open --raw $stamp) == $key {
+		print -e $"BAYT_CACHE HIT test/($rule.name)"
+		return 0
+	}
+	let code = (run-rule $rule $verb $args $config $platform $default_platform)
+	if $code == 0 {
+		mkdir $dir
+		let tmp = (mktemp --tmpdir-path $dir "unit.XXXXXX")
+		$key | save -f $tmp
+		mv -f $tmp $stamp
+	}
+	$code
 }
 
 def run-rule [rule: record, verb: string, args: list, verb_config: record, resolved_platform: string, verb_default_platform: string] {

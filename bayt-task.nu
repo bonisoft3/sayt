@@ -30,6 +30,12 @@ export def --wrapped main [target: string, --generate, ...args] {
 	# cache key ({}), or each would rerun the other.
 	let as_dep = $target == "generate" and ($arguments | is-empty) and not ($env | columns | any { str starts-with "SAY_GENERATE_ARGS_" })
 	let invocation = if $as_dep { {} } else { {manifest: ($".bayt/bayt.($target).json" | path expand), value: {args: $arguments, platform: ($env.SAYT_PLATFORM? | default "")}} }
+	if $target == "test" and (".pronto/bayt/project.json" | path exists) and (".bayt/checks.yaml" | path exists) {
+		let rules = ({builtin: {}} | merge (open .bayt/checks.yaml | get say.test | get -o rulemap | default {}))
+		$env.BAYT_UNIT_GROUPS = ($rules | transpose name rule | where {|r| $r.rule != null } | each {|r|
+			{name: $r.name, seeded: ($r.rule.unit?.seeded? | default true), files: ($r.rule.unit?.files? | default [])}
+		} | to json -r)
+	}
 	with-env {SAYT_TASK_VERB: ($target | str replace -r "-action$" ""), SAYT_TASK_ARGS: ($arguments | to json --raw), BAYT_INVOCATION: ($invocation | to json --raw)} {
 		run-task -t .bayt/Taskfile.yml $"bayt:($target)"
 	}

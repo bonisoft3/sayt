@@ -67,6 +67,7 @@ import "list"
 //   2. Advanced: say.<verb>.rulemap: { rule1: {...}, rule2: {...} }
 //   3. Script:   .sayt.<verb>.nu or .sayt.nu with "main <verb>"
 #verb: {
+	unitCache?: {runtime: string, root: string, sources: [...string], entrypoints?: string}
 	// Platform: default platform for this verb
 	platform?: string
 
