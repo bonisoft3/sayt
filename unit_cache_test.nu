@@ -105,9 +105,18 @@ def test-direct [] {
 	assert ($changed.stdout | str contains one.txt) $changed.stdout
 	assert ($changed.stderr | str contains "HIT test/second") $changed.stderr
 	assert ($changed.stdout | str contains ALWAYS) $changed.stdout
-	for _ in 1..2 {
-		let result = (do $run integrate)
-		assert ($result.stdout | str contains one.txt) $result.stdout
-		assert ($result.stdout | str contains two.txt) $result.stdout
-	}
+	let cold_int = (do $run integrate)
+	assert ($cold_int.stdout | str contains one.txt) $cold_int.stdout
+	assert ($cold_int.stdout | str contains two.txt) $cold_int.stdout
+	assert ($cold_int.stdout | str contains ALWAYS) $cold_int.stdout
+	assert (".task/bayt/integrate-units" | path exists)
+	let warm_int = (do $run integrate)
+	assert (not ($warm_int.stdout | str contains one.txt)) $warm_int.stdout
+	assert (not ($warm_int.stdout | str contains two.txt)) $warm_int.stdout
+	assert ($warm_int.stdout | str contains ALWAYS) $warm_int.stdout
+	assert ($warm_int.stderr | str contains "HIT integrate/first") $warm_int.stderr
+	assert ($warm_int.stderr | str contains "HIT integrate/second") $warm_int.stderr
+	let forced_int = (with-env {BAYT_CACHE_ENABLED: "false"} { do $run integrate })
+	assert ($forced_int.stdout | str contains one.txt) $forced_int.stdout
+	assert ($forced_int.stdout | str contains two.txt) $forced_int.stdout
 }

@@ -148,7 +148,7 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 	# Rules that ran: not those skipped by an earlier `stop` or holding no cmds.
 	mut ran = 0
 
-	let keys = if $verb == "test" and ($env.BAYT_CACHE_ENABLED? != "false") {
+	let keys = if ($verb in ["test", "integrate"]) and ($env.BAYT_CACHE_ENABLED? != "false") {
 		unit-keys $verb_config $rules $resolved_platform $args
 	} else { {} }
 	hide-env -i BAYT_UNIT_KEYS BAYT_UNIT_GROUPS
@@ -255,12 +255,12 @@ def unit-keys [config: record, rules: list, platform: string, args: list] {
 
 def run-cached-rule [keys: record, rule: record, verb: string, args: list, config: record, platform: string, default_platform: string] {
 	let key = ($keys | get -o ([$rule.name] | into cell-path))
-	let dir = ($env.PWD | path join .task bayt units)
+	let dir = ($env.PWD | path join .task bayt (if $verb == "integrate" { "integrate-units" } else { "units" }))
 	let stamp = ($dir | path join ($rule.name | hash sha256))
-	if $verb == "test" and ($env.BAYT_CACHE_ENABLED? == "false") { rm -f $stamp }
+	if ($verb in ["test", "integrate"]) and ($env.BAYT_CACHE_ENABLED? == "false") { rm -f $stamp }
 	if $key == null { return (run-rule $rule $verb $args $config $platform $default_platform) }
 	if ($stamp | path exists) and (open --raw $stamp) == $key {
-		print -e $"BAYT_CACHE HIT test/($rule.name)"
+		print -e $"BAYT_CACHE HIT ($verb)/($rule.name)"
 		return 0
 	}
 	let code = (run-rule $rule $verb $args $config $platform $default_platform)
