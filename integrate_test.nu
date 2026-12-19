@@ -1,5 +1,5 @@
 use std/assert
-use integrate.nu [resolve-plan strip-bake-flags wants-session exports-cache target-batches parse-targets validate-targets]
+use integrate.nu [resolve-plan strip-bake-flags wants-session exports-cache imports-cache target-batches parse-targets validate-targets]
 
 def test_parse_targets_drops_empty_segments [] {
 	assert error { parse-targets "" }
@@ -121,6 +121,19 @@ def test_only_ci_or_a_depot_token_exports_cache [] {
 	assert equal (exports-cache {CI: ""}) false
 	assert equal (exports-cache {CI: "true"}) true
 	assert equal (exports-cache {DEPOT_TOKEN: "t"}) true
+	assert equal (exports-cache {CI: "true", CACHE_TO: "false"}) false
+	assert equal (exports-cache {DEPOT_TOKEN: "t", CACHE_TO: "false"}) false
+	assert equal (exports-cache {CI: "true", DEPOT_TOKEN: "t", CACHE_TO: "false"}) false
+	assert equal (exports-cache {CACHE_TO: "true"}) true
+	assert error { exports-cache {CACHE_TO: "yes"} }
+}
+
+def test_cache_from_respects_explicit_gate [] {
+	assert equal (imports-cache {}) true
+	assert equal (imports-cache {CACHE_FROM: ""}) true
+	assert equal (imports-cache {CACHE_FROM: "true"}) true
+	assert equal (imports-cache {CACHE_FROM: "false"}) false
+	assert error { imports-cache {CACHE_FROM: "yes"} }
 }
 
 def main [] {
@@ -141,5 +154,6 @@ def main [] {
 	test_strip_bake_eq_form
 	test_strip_bake_noop
 	test_only_ci_or_a_depot_token_exports_cache
+	test_cache_from_respects_explicit_gate
 	print "integrate_test: all passed"
 }

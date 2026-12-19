@@ -70,7 +70,42 @@ def main [] {
 		let forced = (with-env {BAYT_CACHE_ENABLED: "false"} { run-test })
 		assert ($forced.stdout | str contains FIRST) $forced.stdout
 		assert ($forced.stdout | str contains SECOND) $forced.stdout
+		test-bayt-json
 		test-direct
+	}
+	rm -rf $fixture
+}
+
+def test-bayt-json [] {
+	let fixture = (mktemp -d --tmpdir-path ($source | path dirname))
+	let app = ($fixture | path join "cli")
+	mkdir ($app | path join ".bayt")
+	do {
+		cd $app
+		hide-env -i BAYT_CACHE_URL BAYT_CACHE_REGISTRY BAYT_CACHE_REMOTE BAYT_UNIT_KEYS BAYT_UNIT_GROUPS
+		$env.BAYT_CACHE_DIR = ($fixture | path join "cache")
+		$env.SAYT_VERBOSITY = "verbose"
+		$env.BAYT_CACHE_ENABLED = "true"
+		"{}" | save bayt.json
+		"a" | save main.txt
+		{say: {test: {do: "print CLI_OK"}}} | to yaml | save .bayt/checks.yaml
+		{
+			name: test, project: cli, dir: ".", srcs: {globs: ["*.txt" ".bayt/checks.yaml"], exclude: []}
+			outs: {globs: [], exclude: []}, state: {globs: []}, chainedDeps: [], cmds: []
+		} | to json | save .bayt/bayt.test.json
+		let fp = $"nu '($runtime)/fingerprint.nu' --manifest .bayt/bayt.test.json --stamp-file .task/bayt/test.hash"
+		let cmd = $'nu "($runtime)/cache.nu" run --manifest .bayt/bayt.test.json -- nu -c "use ($source)/task-leaf.nu; task-leaf test"'
+		{version: "3", tasks: {"bayt:test": {dir: "..", status: [$fp], cmds: [
+			$cmd, {defer: $"{{if not .EXIT_CODE}}($fp) --update-stamp{{end}}"}
+		]}}} | to yaml | save .bayt/Taskfile.yml
+		let cold = (run-test)
+		assert ($cold.stdout | str contains CLI_OK) $cold.stdout
+		mv .task/bayt/units ../units
+		rm -rf .task $env.BAYT_CACHE_DIR
+		mkdir .task/bayt
+		mv ../units .task/bayt/units
+		let hit = (run-test)
+		assert ($hit.stderr | str contains "HIT test/builtin") $hit.stderr
 	}
 	rm -rf $fixture
 }

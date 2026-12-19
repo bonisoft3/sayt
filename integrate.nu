@@ -76,9 +76,31 @@ export def strip-bake-flags [args: list<string>]: nothing -> list<string> {
 
 # Exporting a cache needs credentials for its registry, which a developer's
 # machine has not got, and a failed export fails the build; so only CI, or a
-# run holding a depot token, writes the cache. Every run still reads it.
+# run holding a depot token, writes the cache unless CACHE_TO overrides it.
 export def exports-cache [vars: record]: nothing -> bool {
-	(($vars.CI? | default "") == "true") or ($vars.DEPOT_TOKEN? | default "" | is-not-empty)
+	let explicit = ($vars.CACHE_TO? | default "")
+	if ($explicit | is-not-empty) {
+		match $explicit {
+			"true" => true
+			"false" => false
+			_ => { error make {msg: $"integrate: CACHE_TO must be true or false, got '($explicit)'"} }
+		}
+	} else {
+		(($vars.CI? | default "") == "true") or ($vars.DEPOT_TOKEN? | default "" | is-not-empty)
+	}
+}
+
+export def imports-cache [vars: record]: nothing -> bool {
+	let explicit = ($vars.CACHE_FROM? | default "")
+	if ($explicit | is-not-empty) {
+		match $explicit {
+			"true" => true
+			"false" => false
+			_ => { error make {msg: $"integrate: CACHE_FROM must be true or false, got '($explicit)'"} }
+		}
+	} else {
+		true
+	}
 }
 
 export def parse-targets [target: string]: nothing -> list<string> {
@@ -172,6 +194,7 @@ export def --wrapped main [
 	...args           # Additional flags passed to compose up or bake
 ] {
 	let args = ($args | each { |a| $a | into string })
+	let no_cache_from = ($no_cache_from or not (imports-cache $env))
 	let no_cache_to = ($no_cache_to or not (exports-cache $env))
 	let plan = (resolve-plan {
 		bake: $bake
