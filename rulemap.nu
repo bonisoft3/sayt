@@ -243,9 +243,10 @@ def unit-keys [config: record, rules: list, platform: string, args: list] {
 				| where {|arg| $arg =~ $cfg.entrypoints }
 				| each {|arg| $arg | path expand | path relative-to ($cfg.root | path expand) | str replace -a '\' '/' }
 			}
-			{name: $r.name, seeded: ($r.unit.seeded? | default true), files: ($files ++ ($r.unit.files? | default []))}
+			{name: $r.name, env: $r.unit.env?, seeded: ($r.unit.seeded? | default true), files: ($files ++ ($r.unit.files? | default []))}
 		})
-		$request | to json -r | ^$nu.current-exe --no-config-file --stdin $cfg.runtime unit-keys $cfg.root ...$cfg.sources | from json
+		let exclude = if ($cfg.exclude? | is-empty) { [] } else { ["--exclude" ($cfg.exclude | to json -r)] }
+		$request | to json -r | ^$nu.current-exe --no-config-file --stdin $cfg.runtime unit-keys $cfg.root ...$exclude ...$cfg.sources | from json
 	}
 	$groups | where {|r| $r.name in $roots } | each {|r|
 		let key = ([($roots | get $r.name) $platform $args $config.args? $r] | to json -r | hash sha256)

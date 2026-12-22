@@ -33,7 +33,7 @@ export def --wrapped main [target: string, --generate, ...args] {
 	if $target == "test" and ((".pronto/bayt/project.json" | path exists) or ("bayt.json" | path exists)) and (".bayt/checks.yaml" | path exists) {
 		let rules = ({builtin: {}} | merge (open .bayt/checks.yaml | get say.test | get -o rulemap | default {}))
 		$env.BAYT_UNIT_GROUPS = ($rules | transpose name rule | where {|r| $r.rule != null } | each {|r|
-			{name: $r.name, seeded: ($r.rule.unit?.seeded? | default true), files: ($r.rule.unit?.files? | default [])}
+			{name: $r.name, env: $r.rule.unit?.env?, seeded: ($r.rule.unit?.seeded? | default true), files: ($r.rule.unit?.files? | default [])}
 		} | to json -r)
 	}
 	with-env {SAYT_TASK_VERB: ($target | str replace -r "-action$" ""), SAYT_TASK_ARGS: ($arguments | to json --raw), BAYT_INVOCATION: ($invocation | to json --raw)} {

@@ -18,12 +18,12 @@ def main [] {
 		for name in [one two shared] { "a" | save $"($name).txt" }
 		let rules = {
 			builtin: {stop: false, cmds: []}
-			one: {unit: {files: ["one.txt"]}, cmds: [{do: "print FIRST"}]}
-			two: {unit: {files: ["two.txt"], seeded: false}, cmds: [{do: "if ('fail' | path exists) { exit 7 }; print SECOND"}]}
+			one: {unit: {files: ["one.txt"], env: [MECHA_GENERATED_FUEL]}, cmds: [{do: "print FIRST"}]}
+			two: {unit: {files: ["two.txt"], seeded: false, env: [CORTEX_FAST_GENERATED_FUEL]}, cmds: [{do: "if ('fail' | path exists) { exit 7 }; print SECOND"}]}
 		}
 		{say: {test: {jobs: 2, rulemap: $rules}}} | to yaml | save .bayt/checks.yaml
 		{
-			name: test, project: app, dir: ".", srcs: {globs: ["*.txt" ".bayt/checks.yaml"], exclude: []}
+			name: test, project: app, dir: ".", srcs: {globs: ["*.txt" ".bayt/checks.yaml"], exclude: [], env: [MECHA_GENERATED_FUEL CORTEX_FAST_GENERATED_FUEL SHARED_INPUT]}
 			outs: {globs: [], exclude: []}, state: {globs: []}, chainedDeps: [], cmds: []
 		} | to json | save .bayt/bayt.test.json
 		let fp = $"nu '($runtime)/fingerprint.nu' --manifest .bayt/bayt.test.json --stamp-file .task/bayt/test.hash"
@@ -48,6 +48,18 @@ def main [] {
 		let seeded = (run-test)
 		assert ($seeded.stdout | str contains FIRST) $seeded.stdout
 		assert ($seeded.stderr | str contains "HIT test/two") $seeded.stderr
+		$env.MECHA_GENERATED_FUEL = "77"
+		let mecha = (run-test)
+		assert ($mecha.stdout | str contains FIRST) $mecha.stdout
+		assert ($mecha.stderr | str contains "HIT test/two") $mecha.stderr
+		$env.CORTEX_FAST_GENERATED_FUEL = "99"
+		let cortex = (run-test)
+		assert ($cortex.stdout | str contains SECOND) $cortex.stdout
+		assert ($cortex.stderr | str contains "HIT test/one") $cortex.stderr
+		$env.SHARED_INPUT = "edited"
+		let both = (run-test)
+		assert ($both.stdout | str contains FIRST) $both.stdout
+		assert ($both.stdout | str contains SECOND) $both.stdout
 		"b" | save -f two.txt
 		touch fail
 		for _ in 1..2 {
@@ -118,10 +130,14 @@ def run-test [--fail] {
 
 
 def test-direct [] {
+	mkdir fixture/nested fixture-extra docs
+	"a" | save fixture/nested/app.txt
+	"a" | save fixture-extra/shared.txt
+	"a" | save docs/index.md
 	let config = {
-		unitCache: {runtime: ($runtime | path join "cache.nu"), root: ".", sources: ["*.txt"], entrypoints: '^[a-z]+\.txt$'}
+		unitCache: {runtime: ($runtime | path join "cache.nu"), root: ".", sources: ["*.txt" "fixture/**" "fixture-extra/**" "docs/**"], exclude: ["docs/**/*.md"], entrypoints: '^[a-z]+\.txt$'}
 		rules: [
-			{name: first, unit: {seeded: false}, cmds: [{do: "print one.txt"}]}
+			{name: first, unit: {seeded: false, env: [FIXTURE_MODE], files: [fixture]}, cmds: [{do: "print one.txt"}]}
 			{name: second, unit: {seeded: true}, cmds: [{do: "print two.txt"}]}
 			{name: checkout, cmds: [{do: "print ALWAYS"}]}
 		]
@@ -135,11 +151,31 @@ def test-direct [] {
 	}
 	let cold = (do $run test)
 	assert ($cold.stdout | str contains one.txt) $cold.stdout
+	$env.HOST_GENERATED_FUEL = "45"
+	let options = (do $run test)
+	assert ($options.stderr | str contains "HIT test/first") $options.stderr
+	assert ($options.stdout | str contains two.txt) $options.stdout
+	$env.FIXTURE_MODE = "new"
+	let mode = (do $run test)
+	assert ($mode.stdout | str contains one.txt) $mode.stdout
+	assert ($mode.stderr | str contains "HIT test/second") $mode.stderr
 	"c" | save -f one.txt
 	let changed = (do $run test)
 	assert ($changed.stdout | str contains one.txt) $changed.stdout
 	assert ($changed.stderr | str contains "HIT test/second") $changed.stderr
 	assert ($changed.stdout | str contains ALWAYS) $changed.stdout
+	"b" | save -f docs/index.md
+	let docs = (do $run test)
+	assert ($docs.stderr | str contains "HIT test/first") $docs.stderr
+	assert ($docs.stderr | str contains "HIT test/second") $docs.stderr
+	"b" | save -f fixture/nested/app.txt
+	let fixture = (do $run test)
+	assert ($fixture.stdout | str contains one.txt) $fixture.stdout
+	assert ($fixture.stderr | str contains "HIT test/second") $fixture.stderr
+	"b" | save -f fixture-extra/shared.txt
+	let shared = (do $run test)
+	assert ($shared.stdout | str contains one.txt) $shared.stdout
+	assert ($shared.stdout | str contains two.txt) $shared.stdout
 	let cold_int = (do $run integrate)
 	assert ($cold_int.stdout | str contains one.txt) $cold_int.stdout
 	assert ($cold_int.stdout | str contains two.txt) $cold_int.stdout
