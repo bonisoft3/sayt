@@ -26,17 +26,17 @@ runs:
       shell: bash
       run: echo "localappdata=$LOCALAPPDATA" >> "$GITHUB_OUTPUT"
 
-    - name: Cache saytw downloads
-      id: cache-saytw
-      uses: actions/cache@v6
-      with:
+    - name: Identify saytw downloads
+      id: downloads
+      shell: bash
+      env:
         # The mise data dir's bin/ is where a caller's mise-action puts its own
         # mise, at a pin this key does not follow: restored stale, mise-action
         # self-updates it through the rate-limited GitHub API. shims/ are
         # symlinks to whichever mise created them, so they go too. An
         # exclusion only prunes what a pattern matched, so the dir matches by
         # children.
-        path: |
+        CACHE_PATHS: |
           ~/.cache/sayt
           ~/Library/Caches/sayt
           ~/.local/share/mise/*
@@ -49,7 +49,28 @@ runs:
         # actions/cache stores these relative to the workspace, so a cache
         # from a runner whose home sits elsewhere unpacks to no path there:
         # the workspace names the layout.
-        key: saytw-v6-${{ runner.os }}-${{ runner.arch }}-${{ github.workspace }}-${{ inputs.version }}-${{ hashFiles(format('{0}/saytw', inputs.wrapper-path), format('{0}/saytw.ps1', inputs.wrapper-path), format('{0}/sayt.sh', inputs.distro-path), format('{0}/sayt.ps1', inputs.distro-path)) }}-${{ hashFiles(format('{0}/*.toml', inputs.distro-path)) }}
+        CACHE_KEY: saytw-v6-${{ runner.os }}-${{ runner.arch }}-${{ github.workspace }}-${{ inputs.version }}-${{ hashFiles(format('{0}/saytw', inputs.wrapper-path), format('{0}/saytw.ps1', inputs.wrapper-path), format('{0}/sayt.sh', inputs.distro-path), format('{0}/sayt.ps1', inputs.distro-path)) }}-${{ hashFiles(format('{0}/*.toml', inputs.distro-path)) }}
+      run: |
+        {
+          echo "key=$CACHE_KEY"
+          echo "paths<<EOF"
+          echo "$CACHE_PATHS"
+          echo EOF
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore saytw downloads
+      if: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.downloads.outputs.paths }}
+        key: ${{ steps.downloads.outputs.key }}
+
+    - name: Cache saytw downloads
+      if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.downloads.outputs.paths }}
+        key: ${{ steps.downloads.outputs.key }}
 
     - name: Install sayt on PATH
       shell: bash
