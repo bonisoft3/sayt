@@ -21,6 +21,7 @@ def main [] {
 	test_generate_refuses_a_stale_colocated_wrapper
 	test_generate_keeps_current_project_wrapper
 	test_other_verbs_leave_stale_project_wrapper
+	test_goreleaser_ships_wrappers
 
 	print "\nAll version pin tests passed!"
 }
@@ -380,4 +381,12 @@ def test_other_verbs_leave_stale_project_wrapper [] {
 	assert ($result.stdout | str contains "VERIFY_RAN") $"verify must run, got: ($result.stdout)"
 	assert ((open --raw ($tmpdir | path join "saytw")) == $before) "saytw must be byte-identical under verify"
 	rm -rf $tmpdir
+}
+
+def test_goreleaser_ships_wrappers [] {
+	print "test .goreleaser.yaml default archive ships saytw and saytw.ps1..."
+	let cfg = open .goreleaser.yaml
+	let files = ($cfg.archives | where id == "default" | first | get files)
+	assert ("saytw" in $files) "default archive must ship saytw"
+	assert ("saytw.ps1" in $files) "default archive must ship saytw.ps1"
 }

@@ -48,6 +48,9 @@ archives:
       - VERSION
       - sayt.sh
       - sayt.ps1
+      # sayt.nu re-execs a `say.self.version` pin through the wrapper beside it.
+      - saytw
+      - saytw.ps1
 
   - id: bare
     formats:
