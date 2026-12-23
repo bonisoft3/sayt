@@ -112,7 +112,7 @@ import "list"
 
 say: {
 	self: {
-		version: *"v0.55.0" | string & =~"^v[0-9]+\\.[0-9]+\\.[0-9]+.*$"
+		version: *"v0.56.0" | string & =~"^v[0-9]+\\.[0-9]+\\.[0-9]+.*$"
 		flags?:  string
 		verbs?:  [...string]
 	}
