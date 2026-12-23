@@ -148,8 +148,8 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 	# Rules that ran: not those skipped by an earlier `stop` or holding no cmds.
 	mut ran = 0
 
-	let keys = if ($verb in ["test", "integrate"]) and ($env.BAYT_CACHE_ENABLED? != "false") {
-		unit-keys $verb_config $rules $resolved_platform $args
+	let keys = if ($verb in ["test", "integrate"]) {
+		unit-keys $verb_config $rules $verb $resolved_platform $args
 	} else { {} }
 	hide-env -i BAYT_UNIT_KEYS BAYT_UNIT_GROUPS
 	let jobs = $verb_config.jobs? | default 1
@@ -228,7 +228,7 @@ export def --wrapped main [verb: string, ...args] {
 	run-rules (load-config) $verb ...$args
 }
 
-def unit-keys [config: record, rules: list, platform: string, args: list] {
+def unit-keys [config: record, rules: list, verb: string, platform: string, args: list] {
 	let cfg = $config.unitCache?
 	let leaf = ($env.SAYT_CONFIG? == ".bayt/checks.yaml") and ($env.BAYT_UNIT_KEYS? != null)
 	if $cfg == null and not $leaf { return {} }
@@ -243,13 +243,13 @@ def unit-keys [config: record, rules: list, platform: string, args: list] {
 				| where {|arg| $arg =~ $cfg.entrypoints }
 				| each {|arg| $arg | path expand | path relative-to ($cfg.root | path expand) | str replace -a '\' '/' }
 			}
-			{name: $r.name, env: $r.unit.env?, seeded: ($r.unit.seeded? | default true), files: ($files ++ ($r.unit.files? | default []))}
+			{name: $r.name, env: $r.unit.env?, seeded: ($r.unit.seeded? | default true), files: ($files ++ ($r.unit.files? | default [])), sources: ($r.unit.sources? | default [])}
 		})
 		let exclude = if ($cfg.exclude? | is-empty) { [] } else { ["--exclude" ($cfg.exclude | to json -r)] }
 		$request | to json -r | ^$nu.current-exe --no-config-file --stdin $cfg.runtime unit-keys $cfg.root ...$exclude ...$cfg.sources | from json
 	}
 	$groups | where {|r| $r.name in $roots } | each {|r|
-		let key = ([($roots | get $r.name) $platform $args $config.args? $r] | to json -r | hash sha256)
+		let key = ([($roots | get $r.name) $verb $platform $args $config.args? $r] | to json -r | hash sha256)
 		{$r.name: $key}
 	} | into record
 }
@@ -258,18 +258,40 @@ def run-cached-rule [keys: record, rule: record, verb: string, args: list, confi
 	let key = ($keys | get -o ([$rule.name] | into cell-path))
 	let dir = ($env.PWD | path join .task bayt (if $verb == "integrate" { "integrate-units" } else { "units" }))
 	let stamp = ($dir | path join ($rule.name | hash sha256))
-	if ($verb in ["test", "integrate"]) and ($env.BAYT_CACHE_ENABLED? == "false") { rm -f $stamp }
+	let shared_entry = if ($key != null) and ($env.BAYT_CACHE_DIR? | is-not-empty) {
+		$env.BAYT_CACHE_DIR | path join "tests" $key "passed"
+	} else { null }
+	if ($verb in ["test", "integrate"]) and ($env.BAYT_CACHE_ENABLED? == "false") {
+		rm -f $stamp
+		if $shared_entry != null { rm -rf ($shared_entry | path dirname) }
+	}
 	if $key == null { return (run-rule $rule $verb $args $config $platform $default_platform) }
-	if ($stamp | path exists) and (open --raw $stamp) == $key {
+	let enabled = ($env.BAYT_CACHE_ENABLED? != "false")
+	let local_hit = $enabled and ($stamp | path exists) and ((open --raw $stamp) == $key)
+	let shared_hit = $enabled and (not $local_hit) and ($shared_entry != null) and ($shared_entry | path exists) and ((open --raw $shared_entry) == $key)
+	if $local_hit or $shared_hit {
+		if $shared_hit {
+			mkdir $dir
+			let tmp = (mktemp --tmpdir-path $dir "unit.XXXXXX")
+			$key | save -f $tmp
+			mv -f $tmp $stamp
+		}
 		print -e $"BAYT_CACHE HIT ($verb)/($rule.name)"
 		return 0
 	}
 	let code = (run-rule $rule $verb $args $config $platform $default_platform)
-	if $code == 0 {
+	if $code == 0 and $enabled {
 		mkdir $dir
 		let tmp = (mktemp --tmpdir-path $dir "unit.XXXXXX")
 		$key | save -f $tmp
 		mv -f $tmp $stamp
+		if $shared_entry != null {
+			let sdir = ($shared_entry | path dirname)
+			mkdir $sdir
+			let stmp = (mktemp --tmpdir-path $sdir "passed.XXXXXX")
+			$key | save -f $stmp
+			mv -f $stmp $shared_entry
+		}
 	}
 	$code
 }

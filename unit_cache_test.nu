@@ -190,4 +190,43 @@ def test-direct [] {
 	let forced_int = (with-env {BAYT_CACHE_ENABLED: "false"} { do $run integrate })
 	assert ($forced_int.stdout | str contains one.txt) $forced_int.stdout
 	assert ($forced_int.stdout | str contains two.txt) $forced_int.stdout
+
+	# Per-rule unit.sources isolates rules from unrelated edits, and BAYT_CACHE_DIR/tests
+	# reuses successes across wiped .task/ and revision bounces.
+	"x" | save -f scoped.txt
+	"y" | save -f other.txt
+	let scoped_config = {
+		unitCache: {runtime: ($runtime | path join "cache.nu"), root: ".", sources: ["*.txt"], entrypoints: '^[a-z]+\.txt$'}
+		rules: [
+			{name: scoped, unit: {seeded: false, sources: ["scoped.txt"]}, cmds: [{do: "print SCOPED_RUN"}]}
+			{name: unscoped, unit: {seeded: false}, cmds: [{do: "print UNSCOPED_RUN"}]}
+		]
+	}
+	{say: {test: $scoped_config}} | to json | save scoped-config.json
+	let run_scoped = {
+		let code = ($"use ($source)/rulemap.nu run-rules; " + 'cd app; run-rules (open scoped-config.json) test')
+		let result = (do { cd ..; ^nu --no-config-file -c $code } | complete)
+		assert equal $result.exit_code 0 $result.stderr
+		$result
+	}
+	let s_cold = (do $run_scoped)
+	assert ($s_cold.stdout | str contains SCOPED_RUN) $s_cold.stdout
+	assert ($s_cold.stdout | str contains UNSCOPED_RUN) $s_cold.stdout
+	"y2" | save -f other.txt
+	let s_other = (do $run_scoped)
+	assert ($s_other.stderr | str contains "HIT test/scoped") $s_other.stderr
+	assert ($s_other.stdout | str contains UNSCOPED_RUN) $s_other.stdout
+	# Wipe .task/ and verify BAYT_CACHE_DIR/tests/<key>/passed restores scoped & unscoped.
+	rm -rf .task
+	assert (($env.BAYT_CACHE_DIR | path join "tests") | path exists)
+	let s_restored = (do $run_scoped)
+	assert ($s_restored.stderr | str contains "HIT test/scoped") $s_restored.stderr
+	assert ($s_restored.stderr | str contains "HIT test/unscoped") $s_restored.stderr
+	# Changing scoped.txt misses scoped; reverting hits again via content-addressed store.
+	"x2" | save -f scoped.txt
+	let s_miss = (do $run_scoped)
+	assert ($s_miss.stdout | str contains SCOPED_RUN) $s_miss.stdout
+	"x" | save -f scoped.txt
+	let s_bounce = (do $run_scoped)
+	assert ($s_bounce.stderr | str contains "HIT test/scoped") $s_bounce.stderr
 }
