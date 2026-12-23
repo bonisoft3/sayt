@@ -1,6 +1,7 @@
 #!/usr/bin/env nu
 use docker-bridge.nu
 use rulemap.nu
+use sandbox.nu
 use tools.nu [run-nu verbosity]
 use config.nu [load-config "path relpath"]
 
@@ -16,6 +17,7 @@ def --wrapped main [
 	--commit,                 # install wrapper scripts to current directory
 	--platform (-w): string,  # select verb platform (bare, repo, host, compose, preview, production, lts)
 	--verb: string,           # explicit verb selection (positional argument is sugar for this)
+	--sandbox: string,        # mise|docker|qemu [--input DIR] [--output DIR] [--home NAME] [--cache-home NAME] [--pass-env NAME]
 	--script: string,         # run an engine module directly (sayt's own or a project path), bypassing verb dispatch
 	--verbose (-v),           # stream every command's output live (the default on a terminal or in CI)
 	--quiet (-q),             # print nothing unless a command fails
@@ -52,6 +54,7 @@ def --wrapped main [
 			++ (if $commit { ["--commit"] } else { [] })
 			++ (if ($platform | is-not-empty) { ["--platform" $platform] } else { [] })
 			++ (if ($verb | is-not-empty) { ["--verb" $verb] } else { [] })
+			++ (if ($sandbox | is-not-empty) { ["--sandbox" $sandbox] } else { [] })
 			++ (if ($script | is-not-empty) { ["--script" $script] } else { [] })
 			++ (if $verbose { ["--verbose"] } else { [] })
 			++ (if $quiet { ["--quiet"] } else { [] })
@@ -63,6 +66,24 @@ def --wrapped main [
 		return
 	}
 	cd ($dirs | first)
+
+	if ($sandbox | is-not-empty) {
+		if $install or $global or $commit or ($script | is-not-empty) {
+			error make {msg: "--sandbox requires a verb"}
+		}
+		let flags = (
+			(if $help { ["--help"] } else { [] })
+			++ (if ($platform | is-not-empty) { ["--platform" $platform] } else { [] })
+			++ (if ($verb | is-not-empty) { ["--verb" $verb] } else { [] })
+			++ (if $verbose { ["--verbose"] } else { [] })
+			++ (if $quiet { ["--quiet"] } else { [] })
+		)
+		sandbox launch $sandbox $flags $rest
+	}
+	if $script == "sandbox.nu" {
+		let args = if ($rest | first 1) == ["--"] { $rest | skip 1 } else { $rest }
+		sandbox ...$args
+	}
 
 	# Engine entry: no config load, no verb dispatch — verb-level
 	# config (args, rules) never applies.

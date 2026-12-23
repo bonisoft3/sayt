@@ -81,6 +81,7 @@ const ReleaseStep = struct {
                 if (std.mem.endsWith(u8, name, ".nu") or
                     std.mem.endsWith(u8, name, ".toml") or
                     std.mem.endsWith(u8, name, ".cue") or
+                    std.mem.eql(u8, name, "mise.lock") or
                     std.mem.eql(u8, name, "VERSION") or
                     std.mem.eql(u8, name, "saytw") or
                     std.mem.eql(u8, name, "saytw.ps1"))

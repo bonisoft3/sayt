@@ -1,0 +1,79 @@
+#!/usr/bin/env nu
+use std/assert
+
+def main [--guest: string] {
+	if $nu.os-info.name == "windows" { return }
+	let root = (mktemp -d | path expand)
+	let input = ($root | path join "working dir")
+	mkdir $input
+	let cli = ($env.FILE_PWD | path join sayt.nu)
+	let direct = [$cli -d $input --script sandbox.nu -- --backend mise]
+	if $guest != null {
+		assert ($guest in [docker qemu])
+		let result = do {
+			^nu $cli -d $input --script sandbox.nu -- --backend $guest -- sh -ec '
+				test "$(stat -c %u .)" = "$(id -u)"
+				echo report > "$SAYT_OUTPUT/diagnostic"
+				exit 17'
+		} | complete
+		assert equal $result.exit_code 17 $result.stderr
+		assert equal (open -r ($input | path join diagnostic) | str trim) report
+		rm -r $root
+		return
+	}
+	let override = do { ^nu $cli -d $input --sandbox mise --backend mise help } | complete
+	assert ($override.stderr | str contains "backend already selected")
+	let missing = do { ^nu ...$direct --pass-env SAYT_TEST_MISSING_VAR -- true } | complete
+	assert ($missing.exit_code != 0)
+	"source" | save ($input | path join .original)
+	let result = with-env {PRIVATE: "hidden", PASSED: "two words"} {
+		do { ^nu ...$direct --pass-env PASSED -- sh -ec '
+			test "$PWD" = "$SAYT_WORKSPACE"
+			test -z "$PRIVATE"
+			test "$PASSED" = "two words"
+			test -z "$(ls -A "$SAYT_OUTPUT")"
+			mv .original private
+			mkdir "$SAYT_OUTPUT/reports"
+			cat private > "$SAYT_OUTPUT/reports/result"
+			ln -s reports/result "$SAYT_OUTPUT/latest"
+			exit 17'
+		} | complete
+	}
+	assert equal $result.exit_code 17 $result.stderr
+	assert equal (open --raw ($input | path join .original)) "source"
+	assert equal (open --raw ($input | path join latest)) "source"
+	assert not ($input | path join private | path exists)
+
+	# Partial overlap must not publish through a pre-existing directory link.
+	mkdir ($root | path join elsewhere)
+	^ln -s ../elsewhere ($input | path join escape)
+	for script in [
+		'mkdir "$SAYT_OUTPUT/escape"; echo bad > "$SAYT_OUTPUT/escape/file"'
+		'ln -s ../elsewhere "$SAYT_OUTPUT/bad"'
+	] {
+		let command = 'echo bad > "$SAYT_OUTPUT/partial"; ' + $script
+		let result = do { ^nu ...$direct -- sh -ec $command } | complete
+		assert ($result.exit_code != 0) $script
+		assert not ($input | path join partial | path exists) $script
+	}
+	assert not ($root | path join elsewhere file | path exists)
+	# Host temp paths may be writable under Mise's platform policy.
+	let probe = mktemp -p $env.HOME
+	try {
+		"original" | save -f $probe
+		with-env {PROBE: $probe} {
+			^nu ...$direct --pass-env PROBE -- sh -ec 'if echo changed 2>/dev/null > "$PROBE"; then exit 1; fi'
+		}
+		assert equal (open -r $probe) original
+	} finally { rm $probe }
+	assert equal (open --raw ($input | path join .original) | str trim) source
+
+	with-env {XDG_DATA_HOME: ($root | path join data), XDG_CACHE_HOME: ($root | path join cache)} {
+		^nu ...$direct --home demo --cache-home demo -- sh -ec 'touch "$HOME/kept" "$XDG_CACHE_HOME/cached"'
+		^nu ...$direct --home demo -- sh -ec 'test -f "$HOME/kept"; test ! -e "$XDG_CACHE_HOME/cached"'
+		^nu ...$direct --cache-home demo -- sh -ec 'test ! -e "$HOME/kept"; test -f "$XDG_CACHE_HOME/cached"'
+	}
+	^nu $cli -d $input --sandbox mise --output products help
+	assert ($input | path join products | path exists)
+	rm -r $root
+}

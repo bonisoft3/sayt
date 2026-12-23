@@ -2,6 +2,8 @@
 
 # Entry points
 
+* [[sandbox]] — whole-verb sandboxes and directory ownership.
+
 * [sayt](../README.md) - concept: What sayt is, how to install it, and how a project configures its ten verbs.
 * [Contributing to sayt](../CONTRIBUTING.md) - howto: The file map of plugins/sayt, how to run its tests, and the loop for changing it.
 * [sayt-lifecycle](../skills/sayt/SKILL.md) - reference: Unified development lifecycle tool. Use when the user asks about building, testing, setting up, deploying, or configuring a development environment. Teaches how to write and fix the configuration files behind each verb and how to configure sayt itself.

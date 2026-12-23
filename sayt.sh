@@ -4,7 +4,7 @@ set -e
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/sayt"
 SHIMS_DIR="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
-MISE_VERSION="v2026.12.0"
+MISE_VERSION="v2026.12.15"
 MISE_DIR="$CACHE_DIR/mise-$MISE_VERSION"
 MISE_BIN="$MISE_DIR/mise"
 
