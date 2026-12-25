@@ -162,7 +162,7 @@ export def "main help" [
 	# module (config `do:` verbs, nops) → the wrapper help.
 	let engine = (try { rulemap resolve-engine (load-config) $subcommand } catch { null })
 	if ($engine != null) {
-		run-nu -c $"use (($engine.module | to nuon)); help ($engine.command)"
+		run-nu -I $engine.libs -c $"use (($engine.module | to nuon)); help ($engine.command)"
 	} else {
 		let module_name = ($env.CURRENT_FILE | path basename | path parse | get stem)
 		run-nu -c $"use (($env.CURRENT_FILE | to nuon)); help ($module_name) main ($subcommand)"

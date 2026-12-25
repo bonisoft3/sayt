@@ -67,7 +67,8 @@ import "list"
 //   2. Advanced: say.<verb>.rulemap: { rule1: {...}, rule2: {...} }
 //   3. Script:   .sayt.<verb>.nu or .sayt.nu with "main <verb>"
 #verb: {
-	unitCache?: {runtime: string, root: string, sources: [...string], exclude?: [...string], entrypoints?: string}
+	runner?:     {module: string, ...}
+	moduleDirs?: [...string]
 	// Platform: default platform for this verb
 	platform?: string
 
@@ -130,12 +131,9 @@ say: {
 		#gomplate: #rule & {cmds: [{use: "./generate-gomplate.nu", do: "generate-gomplate"}]}
 		#cue:      #rule & {cmds: [{use: "./generate-cue.nu", do: "generate-cue"}]}
 
-		// Layout detection lives in auto-bayt.nu; override the rule to customize.
-		#bayt: #rule & {cmds: [{use: "./auto-bayt.nu", do: "auto-bayt"}]}
-
 		// Do a bit of gymnastics to allow merging with cue but also hiding the intermediate
 		// rulemap. If I use a _rulemap it wont merge with the quoted "_rulemap" in yaml
-		#rulemap: *(#MapAsList & {"auto-gomplate": *#gomplate | null, "auto-cue": *#cue | null, "auto-bayt": *#bayt | null}) | #MapAsList
+		#rulemap: *(#MapAsList & {"auto-gomplate": *#gomplate | null, "auto-cue": *#cue | null}) | #MapAsList
 		rulemap:  *null | #MapAsList
 		rules:    (#MapToList & {"in": rulemap & #rulemap}).out
 	}

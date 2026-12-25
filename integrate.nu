@@ -245,18 +245,12 @@ export def --wrapped main [
 			--kube=($plan.kube or (not $is_bake))
 			--testcontainers=($plan.testcontainers))
 	} else { null }
-	# The inner-facing flag exports both transports feed to bayt's env-sourced
-	# secrets (inject declares them on every consumer): the bake path spreads
-	# them into the bake env; the compose path needs them at compose-up, where
-	# strict env-sourced secrets fail on unset vars.
 	let sayt_env = {
 		# The inner bake's do-script reads these as `${VAR:+--set ...}`; the
 		# outer's equivalent strip is applied as bake args below.
 		SAYT_NO_CACHE: (if $no_cache { "1" } else { "" }),
 		SAYT_NO_CACHE_FROM: (if $no_cache_from { "1" } else { "" }),
 		SAYT_NO_CACHE_TO: (if $no_cache_to { "1" } else { "" }),
-		BAYT_IMAGE_TAG: ($env.BAYT_IMAGE_TAG? | default ""),
-		BAYT_PULL_POLICY: ($env.BAYT_PULL_POLICY? | default ""),
 		# A bkid runner names its inner stack `<this>_<check>` (sayt.ci): read,
 		# never exported, so a caller's own COMPOSE_PROJECT_NAME wins. Only a bake
 		# runs a runner; elsewhere it is empty, and a runner refuses to start.

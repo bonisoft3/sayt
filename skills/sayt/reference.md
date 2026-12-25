@@ -14,7 +14,7 @@ Compact verb → tool → config mapping. For configuration details see the per-
 |---|---|---|---|
 | `setup` | mise | `.mise.toml` + `mise.lock` | `mise trust -y -a -q && mise install` |
 | `doctor` | mise, cue, docker, kind, skaffold, gcloud, crossplane | — | checks each tool's availability per tier |
-| `generate` | CUE + gomplate + nushell | `.say.{cue,yaml,nu}` | runs `say.generate.rulemap` entries; built-ins `auto-gomplate`, `auto-cue`, `auto-bayt` (nop without a `bayt.cue`) |
+| `generate` | CUE + gomplate + nushell | `.say.{cue,yaml,nu}` | runs `say.generate.rulemap` entries; built-ins `auto-gomplate`, `auto-cue` |
 | `lint` | CUE + nushell | `.say.{cue,yaml,nu}` | runs `say.lint.rulemap`; built-in `auto-cue` does `copy` / `shared` / `vet` checks |
 | `build` | CUE | `.vscode/tasks.json` | runs the task labeled `"build"` |
 | `test` | CUE | `.vscode/tasks.json` | runs the task labeled `"test"` |
@@ -54,7 +54,7 @@ skaffold run -p production
 
 **`build` / `test`** — Task label not found means `.vscode/tasks.json` is missing a `"build"` or `"test"` entry. The underlying compiler/test runner's errors come through verbatim; fix the source.
 
-**`generate` / `lint`** — No output means no `.say.*` config or built-ins were set to null. Check whether `auto-gomplate` / `auto-cue` / `auto-bayt` were disabled.
+**`generate` / `lint`** — No output means no `.say.*` config or built-ins were set to null. Check whether `auto-gomplate` / `auto-cue` were disabled.
 
 **`launch` / `integrate`** — Docker daemon not running is the most common cause. After a failed `integrate`, containers are left running: `docker compose logs && docker compose down -v`.
 

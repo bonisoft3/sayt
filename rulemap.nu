@@ -1,15 +1,25 @@
 # rulemap.nu — the config-rule executor: run say.<verb>'s rules
 # exactly as the merged config defines them (platform filter, verb-
 # and rule-level args, generate's file semantics).
-use tools.nu [run-nu run-nu-named quote-env-arg tokenize-configured-args render-rule-token]
-use config.nu [load-config "path relpath"]
+use tools.nu [run-mise run-nu run-nu-named quote-env-arg tokenize-configured-args render-rule-token]
+use config.nu [load-config]
 
 const _self_dir = (path self | path dirname)
 
-# cmd.use (a path relative to sayt's dir) → absolute module path. Single
-# resolver shared by run-rules (execution) and resolve-engine (help).
-export def cmd-module [use_rel: string]: nothing -> string {
+# Help and execution must resolve the same module.
+export def cmd-module [use_rel: string, --project]: nothing -> string {
+	if ($use_rel | str starts-with "mise:") {
+		let parts = ($use_rel | str substring 5.. | split row "//")
+		if ($parts | length) != 2 or ($parts | any { is-empty }) { error make {msg: $"expected mise:tool//path, got ($use_rel)"} }
+		return (run-mise where $parts.0 | str trim | path join $parts.1 | path expand)
+	}
+	if ($use_rel | str starts-with "project:") { return ($use_rel | str substring 8.. | path expand) }
+	if $project { return ($use_rel | path expand) }
 	$_self_dir | path join $use_rel
+}
+
+def module-path [config: record] {
+	[$_self_dir] | append ($config.moduleDirs? | default [] | each { path expand }) | uniq | str join (char record_sep)
 }
 
 # A verb whose merged config is a single module-backed rule (the builtin
@@ -36,7 +46,7 @@ export def resolve-engine [config: record, verb: string]: nothing -> any {
 	if ($cmd == null) { return null }
 	let module = (cmd-module $cmd.use)
 	if not ($module | path exists) { return null }
-	{ module: $module, command: $cmd.do }
+	{module: $module, command: $cmd.do, libs: (module-path $verb_config)}
 }
 
 const _subcmd_probe = '
@@ -62,7 +72,7 @@ if $blen == 0 {
 }
 '
 
-def format-cmd-args [use_stmt: string, cmd_do: string, tokens: list<record>]: nothing -> string {
+def format-cmd-args [libs: string, use_stmt: string, cmd_do: string, tokens: list<record>]: nothing -> string {
 	let cand_words = (
 		$tokens
 		| take while { |t| (not $t.quoted) and ($t.val != "") and (not ($t.val | str starts-with "-")) and (not ($t.val =~ '[\s|;&()#$\[\]{}''"\\`<>]')) }
@@ -72,7 +82,7 @@ def format-cmd-args [use_stmt: string, cmd_do: string, tokens: list<record>]: no
 		0
 	} else {
 		let base_src = ($"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd_do)" | str trim --right)
-		let probe = (({base: $base_src, words: $cand_words} | to json -r) | ^$nu.current-exe --no-config-file --stdin -I ($_self_dir | path relpath $env.PWD) -c $_subcmd_probe | complete)
+		let probe = (({base: $base_src, words: $cand_words} | to json -r) | ^$nu.current-exe --no-config-file --stdin -I $libs -c $_subcmd_probe | complete)
 		if $probe.exit_code != 0 {
 			error make {msg: ($probe.stderr | str trim)}
 		}
@@ -94,6 +104,14 @@ export def flag-env [verb: string, flags: list] {
 
 export def --wrapped run-rules [config: record, verb: string, ...args] {
 	let verb_config = $config.say? | default {} | get -o $verb | default {}
+	if $verb_config.runner? != null {
+		{config: $verb_config, verb: $verb, args: $args} | to json -r | ^$nu.current-exe -n -I (module-path $verb_config) --stdin (cmd-module --project $verb_config.runner.module)
+		return
+	}
+	execute-rules $verb_config $verb $args
+}
+
+export def execute-rules [verb_config: record, verb: string, args: list, prepare?: closure] {
 	let rules = $verb_config.rules? | default []
 
 	if ($rules | is-empty) {
@@ -148,10 +166,10 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 	# Rules that ran: not those skipped by an earlier `stop` or holding no cmds.
 	mut ran = 0
 
-	let keys = if ($verb in ["test", "integrate"]) {
-		unit-keys $verb_config $rules $verb $resolved_platform $args
-	} else { {} }
-	hide-env -i BAYT_UNIT_KEYS BAYT_UNIT_GROUPS
+	let run = {|rule| run-rule $rule $verb $args $verb_config $resolved_platform $verb_default_platform }
+	let execute = if $prepare == null { $run } else {
+		do $prepare $rules $resolved_platform $args $run
+	}
 	let jobs = $verb_config.jobs? | default 1
 	if $jobs > 1 {
 		if ($rules | any { |rule| $rule.stop? | default false }) {
@@ -162,7 +180,7 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 		for priority in $priorities {
 			let group = $active | where { |rule| ($rule.priority? | default 0) == $priority }
 			let results = $group | par-each --threads $jobs --keep-order { |rule|
-				let failure = rule-failure {|| run-cached-rule $keys $rule $verb $args $verb_config $resolved_platform $verb_default_platform }
+				let failure = rule-failure {|| do $execute $rule }
 				{name: $rule.name, failure: $failure}
 			}
 			$ran = $ran + ($results | length)
@@ -179,7 +197,7 @@ export def --wrapped run-rules [config: record, verb: string, ...args] {
 			let cmds = $rule.cmds? | default []
 			if ($cmds | is-empty) { continue }
 
-			let run_rule = {|| run-cached-rule $keys $rule $verb $args $verb_config $resolved_platform $verb_default_platform }
+			let run_rule = {|| do $execute $rule }
 
 			$ran = $ran + 1
 			if $keep_going {
@@ -220,7 +238,7 @@ def --wrapped run-cmd [name: string, module: bool, ...args]: nothing -> int {
 
 # The --script entry always runs the verb's default platform: gate
 # tasks are spawned from arbitrary sayt verbs (e.g. verify@preview
-# running `task bayt:integrate`) and must not inherit their platform.
+# running a nested task) and must not inherit their platform.
 export def --wrapped main [verb: string, ...args] {
 	hide-env --ignore-errors SAYT_PLATFORM
 	let args = ($args | each { |a| $a | into string })
@@ -228,75 +246,8 @@ export def --wrapped main [verb: string, ...args] {
 	run-rules (load-config) $verb ...$args
 }
 
-def unit-keys [config: record, rules: list, verb: string, platform: string, args: list] {
-	let cfg = $config.unitCache?
-	let leaf = ($env.SAYT_CONFIG? == ".bayt/checks.yaml") and ($env.BAYT_UNIT_KEYS? != null)
-	if $cfg == null and not $leaf { return {} }
-	let groups = ($rules | where {|r| ($r.cmds? | is-not-empty) and ($leaf or $r.unit? != null) })
-	if ($groups | is-empty) { return {} }
-	let roots = if $leaf {
-		$env.BAYT_UNIT_KEYS | from json
-	} else {
-		let request = ($groups | each {|r|
-			let files = if $cfg.entrypoints? == null { [] } else {
-				$r.cmds | get do | str join " " | split row " "
-				| where {|arg| $arg =~ $cfg.entrypoints }
-				| each {|arg| $arg | path expand | path relative-to ($cfg.root | path expand) | str replace -a '\' '/' }
-			}
-			{name: $r.name, env: $r.unit.env?, seeded: ($r.unit.seeded? | default true), files: ($files ++ ($r.unit.files? | default [])), sources: ($r.unit.sources? | default [])}
-		})
-		let exclude = if ($cfg.exclude? | is-empty) { [] } else { ["--exclude" ($cfg.exclude | to json -r)] }
-		$request | to json -r | ^$nu.current-exe --no-config-file --stdin $cfg.runtime unit-keys $cfg.root ...$exclude ...$cfg.sources | from json
-	}
-	$groups | where {|r| $r.name in $roots } | each {|r|
-		let key = ([($roots | get $r.name) $verb $platform $args $config.args? $r] | to json -r | hash sha256)
-		{$r.name: $key}
-	} | into record
-}
-
-def run-cached-rule [keys: record, rule: record, verb: string, args: list, config: record, platform: string, default_platform: string] {
-	let key = ($keys | get -o ([$rule.name] | into cell-path))
-	let dir = ($env.PWD | path join .task bayt (if $verb == "integrate" { "integrate-units" } else { "units" }))
-	let stamp = ($dir | path join ($rule.name | hash sha256))
-	let shared_entry = if ($key != null) and ($env.BAYT_CACHE_DIR? | is-not-empty) {
-		$env.BAYT_CACHE_DIR | path join "tests" $key "passed"
-	} else { null }
-	if ($verb in ["test", "integrate"]) and ($env.BAYT_CACHE_ENABLED? == "false") {
-		rm -f $stamp
-		if $shared_entry != null { rm -rf ($shared_entry | path dirname) }
-	}
-	if $key == null { return (run-rule $rule $verb $args $config $platform $default_platform) }
-	let enabled = ($env.BAYT_CACHE_ENABLED? != "false")
-	let local_hit = $enabled and ($stamp | path exists) and ((open --raw $stamp) == $key)
-	let shared_hit = $enabled and (not $local_hit) and ($shared_entry != null) and ($shared_entry | path exists) and ((open --raw $shared_entry) == $key)
-	if $local_hit or $shared_hit {
-		if $shared_hit {
-			mkdir $dir
-			let tmp = (mktemp --tmpdir-path $dir "unit.XXXXXX")
-			$key | save -f $tmp
-			mv -f $tmp $stamp
-		}
-		print -e $"BAYT_CACHE HIT ($verb)/($rule.name)"
-		return 0
-	}
-	let code = (run-rule $rule $verb $args $config $platform $default_platform)
-	if $code == 0 and $enabled {
-		mkdir $dir
-		let tmp = (mktemp --tmpdir-path $dir "unit.XXXXXX")
-		$key | save -f $tmp
-		mv -f $tmp $stamp
-		if $shared_entry != null {
-			let sdir = ($shared_entry | path dirname)
-			mkdir $sdir
-			let stmp = (mktemp --tmpdir-path $sdir "passed.XXXXXX")
-			$key | save -f $stmp
-			mv -f $stmp $shared_entry
-		}
-	}
-	$code
-}
-
 def run-rule [rule: record, verb: string, args: list, verb_config: record, resolved_platform: string, verb_default_platform: string] {
+	let libs = (module-path $verb_config)
 	let cmds = $rule.cmds
 	# Verb-level args (`say.<verb>.args`) are all-or-nothing: applied
 	# only when the CLI passed nothing. Rule-level `rule.args`
@@ -317,19 +268,18 @@ def run-rule [rule: record, verb: string, args: list, verb_config: record, resol
 	if ($cmds | length) == 1 {
 		# Single cmd: passthrough args
 		let cmd = $cmds | first
-		# cmd.use paths resolve against sayt's own dir, not the caller's CWD.
 		let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use ((cmd-module $cmd.use) | to nuon);" }
-		let args_str = (format-cmd-args $use_stmt $cmd.do $all_tokens)
-		run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I ($_self_dir | path relpath $env.PWD) -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($args_str)"
+		let args_str = (format-cmd-args $libs $use_stmt $cmd.do $all_tokens)
+		run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I $libs -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($args_str)"
 	} else {
 		# Closed steps receive args through the environment; module calls retain argv.
 		for cmd in $cmds {
 			let use_stmt = if ($cmd.use? | is-empty) { "" } else { $"use ((cmd-module $cmd.use) | to nuon);" }
 			let module_name = $cmd.use? | default "" | path parse | get stem
 			let invokes_module = ($module_name != "") and (($cmd.do == $module_name) or ($cmd.do | str starts-with $"($module_name) "))
-			let forwarded = if $invokes_module { format-cmd-args $use_stmt $cmd.do $all_tokens } else { "" }
+			let forwarded = if $invokes_module { format-cmd-args $libs $use_stmt $cmd.do $all_tokens } else { "" }
 			let code = (with-env { SAYT_VERB_ARGS: $env_args } {
-				run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I ($_self_dir | path relpath $env.PWD) -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($forwarded)"
+				run-cmd $"($verb) ($rule.name)" ($cmd.use? | is-not-empty) -I $libs -c $"hide-env -i MISE_LOCKED; ($use_stmt) ($cmd.do) ($forwarded)"
 			})
 			if $code != 0 { return $code }
 		}

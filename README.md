@@ -318,6 +318,18 @@ say:
 
 When `stop: true`, dispatch halts after the rule executes. When `stop` is absent or `false`, dispatch continues to the next rule. Built-in rules for verbs like `build`, `test`, and `setup` default to `stop: true`. Code generation and lint rules default to run-all, so multiple generators and linters compose naturally.
 
+`cmd.use` resolves builtins beside Sayt. Use `project:path/to/module.nu`
+for a project-relative module or `mise:tool//path/to/module.nu` for one
+shipped with a pinned tool. Both prefixes also work for `runner.module`.
+An unprefixed runner path is relative to the project. Set `moduleDirs`
+on the verb for additional import directories shared by the runner, help,
+argument parsing and execution.
+
+A verb can set `runner.module` to a Nu script that receives its resolved
+`config`, `verb` and `args` as JSON on stdin. The runner can call
+`execute-rules` from `rulemap.nu` to keep platform selection, argument
+forwarding and concurrency under Sayt’s control.
+
 In a multi-command rule, arguments reach closed preparation steps through
 `SAYT_VERB_ARGS`. A command that calls its imported `cmd.use` module receives
 the arguments directly, so preparation followed by `launch` preserves flags
@@ -509,7 +521,7 @@ Each skill corresponds to a verb pair and is named after the environment where t
 | **sayt-lifecycle** | overview | The seven-environment model, the real verb list, how sayt reuses existing config, and when to customize vs fall back to a direct command. |
 | **sayt-tdd** | all | The ping-pong-then-cascade TDD loop, how to pick the right layer for the current problem, platforms (`verb@platform`), and bug-report anchoring. |
 | **sayt-cli** | `setup` / `doctor` | How to write `.mise.toml` files with correct tool versions, settings, and platform stubs. |
-| **sayt-code** | `generate` / `lint` | How to write `.say.cue` / `.say.yaml` — the ordered-map rule pattern, built-in generators (`auto-gomplate`, `auto-cue`, `auto-bayt`), built-in lint rules (`#copy`, `#shared`, `#vet`), CUE basics. |
+| **sayt-code** | `generate` / `lint` | How to write `.say.cue` / `.say.yaml` — the ordered-map rule pattern, built-in generators (`auto-gomplate`, `auto-cue`), built-in lint rules (`#copy`, `#shared`, `#vet`), CUE basics. |
 | **sayt-ide** | `build` / `test` | How to write `.vscode/tasks.json` — build/test task schema, `dependsOn` chains, per-language examples (Node/pnpm, Gradle, Go, Python, Rust, plus adapters for Scala, Elixir, Ruby, .NET, Zig, C). |
 | **sayt-cnt** | `launch` / `integrate` | How to write `Dockerfile` + `compose.yaml` — the `launch`/`integrate` service convention, multi-stage targets, multi-platform sha256 pinning, docker bridge helpers. |
 | **sayt-k8s** | `release` / `verify` | How to write `skaffold.yaml` and `.goreleaser.yaml` — goreleaser for artifact publishing, skaffold for K8s deployment, preview/production profiles. |

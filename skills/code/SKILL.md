@@ -2,7 +2,7 @@
 name: sayt-code
 description: >
   How to write .say.cue / .say.yaml — the ordered-map rule pattern,
-  built-in generators (auto-gomplate, auto-cue, auto-bayt), declarative lint sugar
+  built-in generators (auto-gomplate, auto-cue), declarative lint sugar
   (copy, shared, vet), CUE basics.
   Use when setting up code generation or lint rules.
 user-invocable: false
@@ -73,11 +73,14 @@ Convention:
 compose.cue (if compose.yaml exists) → compose.yaml
 ```
 
-### `auto-bayt`
+Disable a built-in by nulling its key, for example `rulemap: { "auto-cue": null }`.
 
-Implemented in `auto-bayt.nu`. A nop unless `bayt.cue` exists in the current directory; otherwise it runs [bayt](https://github.com/bonisoft3/bayt)'s generator — the sibling checkout's when sayt sits beside bayt, else `mise exec -- bayt generate` at the project's pin — with `docker compose` pinned to sayt's `compose.toml` stub on Unix.
+### Project modules
 
-Disable a built-in by nulling its key: `rulemap: { "auto-gomplate": null }`, `{ "auto-cue": null }` or `{ "auto-bayt": null }`.
+A command's `use` resolves beside Sayt by default. Use
+`project:tools/generate.nu` for a module relative to the project or
+`mise:github:owner/tool//path/generate.nu` for a module in a pinned tool.
+The module can import Sayt helpers through Nu's include path.
 
 ## Built-in Lint Sugar
 

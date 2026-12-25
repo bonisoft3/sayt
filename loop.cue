@@ -86,7 +86,7 @@ import (
 			cmds:      [...string]
 			note:      string
 			priority?: int
-			if verb == "test" {unit?: {files: [...string], seeded?: bool, env?: [...string]}}
+			if verb == "test" {unit?: {...}}
 		}
 		checks: {}
 
