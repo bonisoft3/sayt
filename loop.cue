@@ -51,7 +51,10 @@ import (
 						priority?: int
 						if c.priority != _|_ {priority: c.priority}
 						if c.unit != _|_ {unit: c.unit}
-						cmds: [for d in c.cmds {do: d}]
+						cmds: [for d in c.cmds {
+							do: d
+							if c.use != _|_ {use: c.use}
+						}]
 					}
 				}
 			}
@@ -86,6 +89,7 @@ import (
 			cmds:      [...string]
 			note:      string
 			priority?: int
+			use?:      string
 			if verb == "test" {unit?: {...}}
 		}
 		checks: {}
