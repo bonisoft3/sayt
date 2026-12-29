@@ -503,12 +503,21 @@ export def --wrapped run-git-cliff [...args] {
   run-mise tool-stub $stub ...$args
 }
 
-# Tool stubs isolate PATH; GoReleaser's hooks need the project's toolchain.
-export def --wrapped run-goreleaser [...args] {
-  let stub = stub-path "goreleaser"
+# Resolve once so child processes keep the host PATH and binary streams.
+def stub-executable [name: string] {
+  let stub = stub-path $name
   run-mise tool-stub $stub --version | ignore
-  let version = (open --raw $stub | from toml | get version)
-  let executable = (run-mise which goreleaser --tool $"http:($stub | path basename)@($version)" | str trim)
+  let tool = (open --raw $stub | from toml)
+  run-mise which $tool.bin --tool $"http:($stub | path basename)@($tool.version)" | str trim
+}
+
+export def limactl-bin []: nothing -> string {
+  stub-executable "lima"
+}
+
+# GoReleaser's hooks need the project's toolchain.
+export def --wrapped run-goreleaser [...args] {
+  let executable = stub-executable "goreleaser"
   let project = (run-mise env --json | from json)
   # Windows names it Path.
   let path_key = ($project | columns | where { |c| ($c | str lowercase) == "path" } | first)

@@ -1,4 +1,4 @@
-use tools.nu [mise-bin]
+use tools.nu [mise-bin limactl-bin]
 
 export def environment [work, stage, home, cache, bin, tmp] {
 	[$"HOME=($home)" $"XDG_CACHE_HOME=($cache)" $"TMPDIR=($tmp)" LANG=C.UTF-8
@@ -115,13 +115,14 @@ const disks = {
 }
 
 def qemu [spec, name] {
-	let known = ^limactl disk list --json | lines | each { from json | get name }
+	let lima = limactl-bin
+	let known = ^$lima disk list --json | lines | each { from json | get name }
 	let volumes = $spec.stores | transpose role volume
 	for v in $volumes {
 		if $v.volume not-in $known {
 			mkdir ($spec.data | path join initializing)
 			touch ($spec.data | path join initializing $v.volume)
-			^limactl disk create $v.volume --size 32GiB
+			^$lima disk create $v.volume --size 32GiB
 		}
 	}
 	let version = "20261217-2695"
@@ -129,13 +130,13 @@ def qemu [spec, name] {
 		{location: $"https://cloud.debian.org/images/cloud/trixie/($version)/debian-13-genericcloud-($d.slug)-($version).qcow2"
 		 arch: ({arm64: aarch64, amd64: x86_64} | get $d.slug), digest: $"sha512:($d.digest)"}
 	}
-	{vmType: qemu, plain: true, mounts: [], images: $images, ssh: {forwardAgent: false, loadDotSSHPubKeys: false}, additionalDisks: ($spec.stores | values)} | to json -r | ^limactl create -y --name $name -
+	{vmType: qemu, plain: true, mounts: [], images: $images, ssh: {forwardAgent: false, loadDotSSHPubKeys: false}, additionalDisks: ($spec.stores | values)} | to json -r | ^$lima create -y --name $name -
 	try {
-		^limactl start -y $name
+		^$lima start -y $name
 		let prefix = [shell --workdir=/ $name -- sudo -n]
 		# In plain mode Lima exposes no disk serials. Check the entire data disk
 		# set before using attachment order for first-time initialization.
-		let devices = ^limactl ...$prefix lsblk -bdnpo NAME,SIZE,TYPE | lines
+		let devices = ^$lima ...$prefix lsblk -bdnpo NAME,SIZE,TYPE | lines
 			| parse -r '^(?<name>/dev/vd[a-z]+)\s+34359738368\s+disk\s*$' | get -o name | default [] | sort
 		if ($devices | length) != ($volumes | length) { error make {msg: "unexpected QEMU data disk layout"} }
 		for row in ($volumes | enumerate) {
@@ -145,15 +146,15 @@ def qemu [spec, name] {
 			let pending = $spec.data | path join initializing $v.volume
 			if ($pending | path exists) {
 				# A failed first boot can leave a blank disk. Never reformat a signature.
-				^limactl ...$prefix sh -ec 'blkid -p "$1" >/dev/null || { test "$?" -eq 2 && mkfs.ext4 -q -L "$2" "$1"; }' init $dev $label
+				^$lima ...$prefix sh -ec 'blkid -p "$1" >/dev/null || { test "$?" -eq 2 && mkfs.ext4 -q -L "$2" "$1"; }' init $dev $label
 			}
 			let mount = $"/storage/($v.role)"
-			^limactl ...$prefix mkdir -p $mount
-			^limactl ...$prefix mount -L $label $mount
+			^$lima ...$prefix mkdir -p $mount
+			^$lima ...$prefix mount -L $label $mount
 			if ($pending | path exists) { rm $pending }
 		}
-		try { guest $spec [limactl ...$prefix] } finally { ^limactl stop $name; null }
-	} finally { ^limactl delete -f $name; null }
+		try { guest $spec [$lima ...$prefix] } finally { ^$lima stop $name; null }
+	} finally { ^$lima delete -f $name; null }
 }
 
 export def main [backend, spec] {

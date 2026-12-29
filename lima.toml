@@ -1,0 +1,21 @@
+#!/usr/bin/env -S mise tool-stub
+
+bin = "limactl"
+version = "1.2.1"
+strip_components = 0
+
+[platforms.darwin-arm64]
+url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Darwin-arm64.tar.gz"
+checksum = "sha256:4c6e20510b456a4e380500096ecce72c18d0ce98548064dc8089797de2290fdc"
+
+[platforms.darwin-amd64]
+url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Darwin-x86_64.tar.gz"
+checksum = "sha256:f6ba629f70fe245e74dbba670bfaf88aaa58f5785d9365ce826d6662449a02e7"
+
+[platforms.linux-amd64]
+url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Linux-x86_64.tar.gz"
+checksum = "sha256:5c31ceff527720780d83dbe93ad78c7c2bf4c0c75299dc542ed868680c3bca85"
+
+[platforms.linux-arm64]
+url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Linux-aarch64.tar.gz"
+checksum = "sha256:abbba4fd3f86953ce6d7af7f44713afdd88172ae14ba96bd4a48b955a086d299"

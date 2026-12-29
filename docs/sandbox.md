@@ -105,8 +105,8 @@ modules with the tools. Guest architectures are arm64 and amd64.
   no host shares, SSH agent forwarding or automatic port forwarding.
   This boot path runs independently of Docker. Its system packages differ
   from the Docker image. Named roots use sparse 32 GiB ext4 disks attached
-  to the disposable VM. The guest requires a working native QEMU installation
-  and firmware. Tested with Lima 1.2.1.
+  to the disposable VM. Install QEMU and its firmware on the host. Sayt fetches Lima 1.2.1
+  through Mise only when you select QEMU. Native Windows is unsupported.
 
 ## Environment
 
