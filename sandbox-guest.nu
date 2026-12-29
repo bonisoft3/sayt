@@ -64,10 +64,33 @@ def bootstrap [spec, arch: string] {
 	let archive = asset $cache $tool.url ($tool.checksum | str replace "sha256:" "")
 	let member = ^tar -tf $archive | lines | where { $in | str ends-with "/nu" } | first
 	^tar -xf $archive -C $bin --strip-components=1 $member
-	^chmod 755 ($bin | path join mise) ($bin | path join nu)
+
 	for file in (ls -a $engine | where type == file | get name) {
 		if ($file | path basename) in [VERSION mise.lock saytw sayt.sh] or ($file | path parse | get extension) in [nu toml cue] {
 			cp $file $modules
+		}
+	}
+}
+
+# Mise cannot confine an archive extractor on Windows. Keep the guest in
+# charge of bytes only; create regular files under the empty stage ourselves.
+export def windows-output [stage: string, shell: list] {
+	let exe = $shell | first
+	let prefix = $shell | skip 1
+	let manifest = ^$exe ...$prefix find /output -mindepth 1 -printf '%y%P\0' | decode utf-8
+	for item in ($manifest | split row (char nul) | where $it != "") {
+		let kind = $item | str substring 0..<1
+		let rel = $item | str substring 1..
+		let parts = $rel | split row "/"
+		if $kind not-in [d f] or ($parts | any {|p|
+			($p | is-empty) or $p =~ '[\x00-\x1f\\:*?"<>|]|[. ]$' or $p =~ '(?i)^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)'
+		}) { error make {msg: $"unsafe Windows output: ($rel)"} }
+		let file = [$stage ...$parts] | path join
+		if ($file | path exists) { error make {msg: $"duplicate Windows output: ($rel)"} }
+		if $kind == d {
+			mkdir $file
+		} else {
+			^$exe ...$prefix cat $"/output/($rel)" out> $file
 		}
 	}
 }
@@ -87,10 +110,15 @@ def guest [spec, shell] {
 		open -r $stream | ^$exe ...$prefix tar -C $pair.1 --no-same-owner -xf -
 		rm $stream
 	}
+	^$exe ...$prefix chmod 755 /opt/bin/mise /opt/bin/nu
 	let vars = environment /workspace /output /storage/home /storage/cache /opt/bin /tmp
 	let cmd = if $spec.verb { [nu -n /opt/sayt/sayt.nu] ++ $spec.argv } else { $spec.argv }
 	execute [...$shell env -i ...$vars] $spec.extra $cmd
 	let result = ^$exe ...$prefix cat /tmp/sayt-status | into int
+	if $nu.os-info.name == windows {
+		windows-output $spec.stage $shell
+		return $result
+	}
 	let archive = $spec.run | path join result.tar
 	^$exe ...$prefix tar --hard-dereference -C /output -cf - . out> $archive
 	let mise = mise-bin

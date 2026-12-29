@@ -6,7 +6,7 @@ const engine = path self | path dirname
 
 def entries [base: string] {
 	ls -la ($base | path expand --no-symlink) | each {|f|
-		let row = $f | select name type target mode inode size modified
+		let row = $f | select -o name type target mode inode size modified
 		if $f.type == dir {
 			[($row | reject size modified)] ++ (entries $f.name)
 		} else { [$row] }
@@ -31,6 +31,9 @@ def publish [stage: string, dest: string, before: record] {
 		if ($current | get -o $rel) != $old or ($old != null and $old.type != $file.type) {
 			error make {msg: $"output conflict: ($rel)"}
 		}
+		if $nu.os-info.name == windows and $old == null and ($dest | path join $rel | path exists) {
+			error make {msg: $"output alias: ($rel)"}
+		}
 		if $old != null and $old.type == symlink and $old.target != $file.target { error make {msg: $"existing output link: ($rel)"} }
 		if $file.type not-in [file dir symlink] or ($file.type == symlink and (
 			($file.target | str starts-with "/") or (".." in ($file.target | path split))
@@ -46,16 +49,16 @@ def publish [stage: string, dest: string, before: record] {
 			mkdir $path
 			continue
 		}
-		let tmp = ^mktemp -d ($parent | path join .sayt.XXXXXXXX)
+		let tmp = mktemp -d -p $parent .sayt.XXXXXXXX
 		try {
 			let pending = $tmp | path join result
 			if $entry.file.type == symlink {
 				^ln -s -- $entry.file.target $pending
 			} else {
-				^cp ($stage | path join $entry.rel) $pending
-				^chmod u-s,g-s $pending
+				cp ($stage | path join $entry.rel) $pending
+				if $nu.os-info.name != windows { ^chmod u-s,g-s $pending }
 			}
-			^mv -f $pending $path
+			mv -f $pending $path
 		} finally { rm -r $tmp }
 	}
 }
@@ -97,8 +100,13 @@ def locked [backend, spec, remaining] {
 		let parent = $spec.data | path join locks
 		mkdir $parent
 		let lock = $parent | path join ($remaining | first)
-		^mkdir -m 700 $lock
-		try { locked $backend $spec ($remaining | skip 1) } finally { ^rmdir $lock }
+		if $nu.os-info.name == windows {
+			# CreateNew acquires the lock exclusively even under concurrent launches.
+			with-env {SAYT_LOCK: $lock} {
+				^powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference="Stop"; [IO.File]::Open($env:SAYT_LOCK, "CreateNew").Close()'
+			}
+		} else { ^mkdir -m 700 $lock }
+		try { locked $backend $spec ($remaining | skip 1) } finally { rm $lock }
 	}
 }
 
@@ -129,7 +137,7 @@ export def launch [selected, flags, args: list] {
 	let output = $opts.output
 	let home = $opts.home
 	let cache_home = $opts.cache-home
-	if $nu.os-info.name == "windows" { error make {msg: "Sayt sandboxes require macOS or Linux"} }
+	if $nu.os-info.name == windows and $backend != qemu { error make {msg: "Only the QEMU sandbox supports Windows"} }
 	if $backend not-in [mise docker qemu] { error make {msg: "expected --backend mise|docker|qemu"} }
 	let argv = if $flags == null { $rest } else { $flags ++ $rest }
 	if ($argv | is-empty) { error make {msg: "expected a command"} }
@@ -144,8 +152,12 @@ export def launch [selected, flags, args: list] {
 		}
 		$acc | insert $key ($env | get $key)
 	}
-	let data = $env.XDG_DATA_HOME? | default ($env.HOME | path join .local share) | path join sayt
-	let cache = $env.XDG_CACHE_HOME? | default ($env.HOME | path join .cache) | path join sayt
+	let data = if $nu.os-info.name == windows { $env.LOCALAPPDATA | path join sayt } else {
+		$env.XDG_DATA_HOME? | default ($env.HOME | path join .local share) | path join sayt
+	}
+	let cache = if $nu.os-info.name == windows { $data | path join cache } else {
+		$env.XDG_CACHE_HOME? | default ($env.HOME | path join .cache) | path join sayt
+	}
 	let platform = if $nu.os-info.name == macos { if $nu.os-info.arch == aarch64 { "darwin-arm64" } else { "darwin-x86_64" } } else { $"($nu.os-info.name)-($nu.os-info.arch)" }
 	let stores = {home: $home, cache: $cache_home} | transpose role name | where name != null | reduce -f {} {|row, acc|
 		if $row.name !~ '^[A-Za-z0-9][a-zA-Z0-9_.-]{0,47}$' { error make {msg: "invalid storage name"} }
@@ -155,14 +167,14 @@ export def launch [selected, flags, args: list] {
 	let stage = $run | path join output
 	let spec = {run: $run, source: $source, stage: $stage, data: $data, cache: $cache, stores: $stores, extra: $extra, argv: $argv, verb: ($flags != null)}
 	let status = try {
-		if $source == "/" or ($run | str starts-with ($source + "/")) { error make {msg: "temporary directory inside input"} }
+		if ($source | path dirname) == $source or ($run | path split | take ($source | path split | length)) == ($source | path split) { error make {msg: "temporary directory inside input"} }
 		mkdir $stage
 		let before = inventory $dest
 		let code = locked $backend $spec ($stores | values)
 		publish $stage $dest $before
 		$code
 	} finally {
-		^chmod -R u+w $run
+		if $nu.os-info.name != windows { ^chmod -R u+w $run }
 		rm -r $run
 	}
 	exit $status

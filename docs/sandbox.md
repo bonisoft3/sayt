@@ -1,6 +1,7 @@
 # Whole-verb sandboxes
 
-Status — implemented on macOS and Linux. See [[index]].
+macOS and Linux support all three engines. Native Windows x64 support is
+experimental and limited to QEMU. See [[index]].
 
 Choose one environment for an entire Sayt invocation. Sayt stages two plain
 directories and launches a command. The caller selects the input tree and
@@ -71,9 +72,10 @@ Names start with a letter or digit and contain up to 48 ASCII letters, digits,
 dots, underscores or hyphens. The physical name is
 `sayt-<backend>-<host OS>-<host arch>-<home or cache>-<name>`, for example
 `sayt-qemu-darwin-arm64-cache-tools`. Each named store has an exclusive
-nonblocking directory lock under `sayt/locks` in the host data directory.
+nonblocking lock under `sayt/locks` in the host data directory. Windows
+uses a lock file under `%LOCALAPPDATA%\sayt\locks`. Unix uses a directory.
 After a hard kill, check that the owner has stopped before removing a stale
-lock directory. Locks apply to callers
+lock. Locks apply to callers
 sharing that directory. Coordinate access across hosts using a remote daemon.
 Keep names separate across trust domains.
 
@@ -105,8 +107,21 @@ modules with the tools. Guest architectures are arm64 and amd64.
   no host shares, SSH agent forwarding or automatic port forwarding.
   This boot path runs independently of Docker. Its system packages differ
   from the Docker image. Named roots use sparse 32 GiB ext4 disks attached
-  to the disposable VM. Install QEMU and its firmware on the host. Sayt fetches Lima 1.2.1
-  through Mise only when you select QEMU. Native Windows is unsupported.
+  to the disposable VM. Install QEMU and its firmware on the host. Sayt
+  fetches Lima 2.3.2 through Mise only when you select QEMU.
+
+### Native Windows
+
+Install the OpenSSH client and put QEMU, OpenSSH, curl and tar on PATH.
+Enable Windows Hypervisor Platform for hardware acceleration. Use
+`.\saytw.ps1 --sandbox qemu test` in PowerShell. This starts a Linux
+guest directly on Windows. WSL and Docker are unnecessary.
+
+[Mise cannot restrict Windows filesystem access](https://mise.jdx.dev/sandboxing.html#platform-details).
+Instead of extracting guest archives on the host, Sayt copies regular
+files individually into a fresh staging directory. It rejects symlinks,
+special files, reserved Windows names and path collisions. Unix permissions
+are not preserved. Returning many small files costs one guest call per file.
 
 ## Environment
 

@@ -295,35 +295,43 @@ checksum = "sha256:5e7455df2accbfe69416cf9ccbc6aefe9abd2543525d5d6da24426d827aa8
 url = "https://github.com/goreleaser/goreleaser/releases/download/v2.18.3/goreleaser_Windows_x86_64.zip"
 
 [[tools."http:lima.toml"]]
-version = "1.2.1"
+version = "2.3.2"
 backend = "http:lima.toml"
 
 [tools."http:lima.toml".options]
 strip_components = "0"
 
 [tools."http:lima.toml"."platforms.linux-arm64"]
-checksum = "sha256:abbba4fd3f86953ce6d7af7f44713afdd88172ae14ba96bd4a48b955a086d299"
-url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Linux-aarch64.tar.gz"
+checksum = "sha256:18cd5294b3433342c7063e953c3480f1cfbad1d623da190e4a6efacf8e8acac0"
+url = "https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Linux-aarch64.tar.gz"
 
 [tools."http:lima.toml"."platforms.linux-arm64-musl"]
-checksum = "sha256:abbba4fd3f86953ce6d7af7f44713afdd88172ae14ba96bd4a48b955a086d299"
-url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Linux-aarch64.tar.gz"
+checksum = "sha256:18cd5294b3433342c7063e953c3480f1cfbad1d623da190e4a6efacf8e8acac0"
+url = "https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Linux-aarch64.tar.gz"
 
 [tools."http:lima.toml"."platforms.linux-x64"]
-checksum = "sha256:5c31ceff527720780d83dbe93ad78c7c2bf4c0c75299dc542ed868680c3bca85"
-url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Linux-x86_64.tar.gz"
+checksum = "sha256:3abeb717581deae347d8ef0ae3e27483ece12b21416000774f6865008dafe399"
+url = "https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Linux-x86_64.tar.gz"
 
 [tools."http:lima.toml"."platforms.linux-x64-musl"]
-checksum = "sha256:5c31ceff527720780d83dbe93ad78c7c2bf4c0c75299dc542ed868680c3bca85"
-url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Linux-x86_64.tar.gz"
+checksum = "sha256:3abeb717581deae347d8ef0ae3e27483ece12b21416000774f6865008dafe399"
+url = "https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Linux-x86_64.tar.gz"
 
 [tools."http:lima.toml"."platforms.macos-arm64"]
-checksum = "sha256:4c6e20510b456a4e380500096ecce72c18d0ce98548064dc8089797de2290fdc"
-url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Darwin-arm64.tar.gz"
+checksum = "sha256:40fcf4757d218735382c25ac69b82eb6cff87e85f55eb476352372080d92cf51"
+url = "https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-arm64.tar.gz"
 
 [tools."http:lima.toml"."platforms.macos-x64"]
-checksum = "sha256:f6ba629f70fe245e74dbba670bfaf88aaa58f5785d9365ce826d6662449a02e7"
-url = "https://github.com/lima-vm/lima/releases/download/v1.2.1/lima-1.2.1-Darwin-x86_64.tar.gz"
+checksum = "sha256:ee8fdd7001c04ae27056b212cef451a5453fa9533858a2d74773dc8a179f9f6f"
+url = "https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-x86_64.tar.gz"
+
+[tools."http:lima.toml"."platforms.windows-arm64"]
+checksum = "sha256:ae7cd8efcabce7dcc51721792d7bd7f5cb4c90597cb65cb9e0fb14f200ac22c9"
+url = "https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Windows-ARM64.zip"
+
+[tools."http:lima.toml"."platforms.windows-x64"]
+checksum = "sha256:8147b66dbfabe38bf05f2560eb5dcd7e842a5a2452949b593ab5cfdd1c030584"
+url = "https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Windows-AMD64.zip"
 
 [[tools."http:nu.musl.toml"]]
 version = "0.116.1"

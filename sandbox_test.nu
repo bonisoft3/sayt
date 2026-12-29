@@ -1,8 +1,25 @@
 #!/usr/bin/env nu
 use std/assert
+use sandbox-guest.nu
+
+def check-output [root] {
+	let stage = $root | path join stage
+	mkdir $stage
+	let stub = 'if [ "$1" = find ]; then printf "%s\0" "$0"; else printf "a\000b"; fi'
+	sandbox-guest windows-output $stage [sh -c $stub "dwith space"]
+	sandbox-guest windows-output $stage [sh -c $stub "fwith space/report.bin"]
+	assert equal (open -r ($stage | path join "with space" report.bin) | into binary) 0x[61 00 62]
+	for item in ['f../outside' 'fdir/../file' 'fdir\file' 'f/absolute' 'fC:relative' 'fcon.txt' 'fdir.' 'llink' 'fwith space/report.bin'] {
+		let rejected = try {
+			sandbox-guest windows-output $stage [sh -c $stub $item]
+			false
+		} catch {|err| $err.msg =~ '(unsafe|duplicate) Windows output' }
+		assert $rejected $item
+	}
+}
 
 def main [--guest: string] {
-	if $nu.os-info.name == "windows" { return }
+	if $nu.os-info.name == windows and $guest != qemu { return }
 	let root = (mktemp -d | path expand)
 	let input = ($root | path join "working dir")
 	mkdir $input
@@ -11,7 +28,7 @@ def main [--guest: string] {
 	if $guest != null {
 		assert ($guest in [docker qemu])
 		let result = do {
-			^nu $cli -d $input --script sandbox.nu -- --backend $guest -- sh -ec '
+			^$nu.current-exe $cli -d $input --script sandbox.nu -- --backend $guest -- sh -ec '
 				test "$(stat -c %u .)" = "$(id -u)"
 				echo report > "$SAYT_OUTPUT/diagnostic"
 				exit 17'
@@ -21,6 +38,7 @@ def main [--guest: string] {
 		rm -r $root
 		return
 	}
+	check-output $root
 	let override = do { ^nu $cli -d $input --sandbox mise --backend mise help } | complete
 	assert ($override.stderr | str contains "backend already selected")
 	let missing = do { ^nu ...$direct --pass-env SAYT_TEST_MISSING_VAR -- true } | complete
