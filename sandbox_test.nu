@@ -1,6 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use sandbox-guest.nu
+use tools.nu system-qemu
 
 def check-output [root] {
 	let stage = $root | path join stage
@@ -27,7 +28,7 @@ def main [--guest: string] {
 	let direct = [$cli -d $input --script sandbox.nu -- --backend mise]
 	if $guest != null {
 		assert ($guest in [docker qemu])
-		if $guest == qemu and $nu.os-info.name == macos and $nu.os-info.arch == aarch64 {
+		if $guest == qemu and $nu.os-info.name == macos and not (system-qemu) {
 			# An existing Homebrew installation must not mask a missing or misplaced bundle.
 			for tool in [qemu-img qemu-system-aarch64] {
 				^ln -s /usr/bin/false ($root | path join $tool)

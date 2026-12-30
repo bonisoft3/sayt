@@ -373,7 +373,39 @@ def test_mise_lock_ignores_local_config_unless_local_flag [] {
 	rm -rf $fx.root
 }
 
+def test_qemu_stops_before_lima_on_loader_failure [] {
+	if $nu.os-info.name != macos or $nu.os-info.arch != aarch64 { return }
+	let fx = fake-mise
+	let tools = $path_self | path dirname | path join tools.nu
+	let bin = $fx.exe | path dirname
+	let version = $fx.root | path join sw_vers
+	let emulator = $bin | path join qemu-system-aarch64
+	'#!/bin/sh
+echo "$TEST_MACOS"' | save $version
+	'#!/bin/sh
+echo HVGIC >&2
+kill -TERM $$' | save $emulator
+	^chmod +x $version $emulator
+	for major in [14 15] {
+		let r = do {
+			with-env {SAYT_MISE_BIN: $fx.exe, TEST_MACOS: ($major | into string), PATH: [$fx.root $bin /usr/bin /bin]} {
+				^$nu.current-exe --no-config-file -c $"use ($tools) qemu-lima; qemu-lima"
+			}
+		} | complete
+		assert ($r.exit_code != 0) $r.stdout
+		assert not ($r.stderr | str contains "lima.toml") $r.stderr
+		if $major == 14 {
+			assert ($r.stderr | str contains "Apple Silicon") $r.stderr
+			assert not ($r.stderr | str contains "qemu.toml") $r.stderr
+		} else {
+			assert ($r.stderr | str contains "HVGIC") $r.stderr
+		}
+	}
+	rm -r $fx.root
+}
+
 def main [] {
+	test_qemu_stops_before_lima_on_loader_failure
 	test_normal_success_prints_a_verdict_not_the_output
 	test_quiet_success_prints_nothing
 	test_failure_prints_the_whole_log_and_passes_the_exit_code_through

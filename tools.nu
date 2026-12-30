@@ -511,18 +511,39 @@ def stub-executable [name: string] {
   run-mise which $tool.bin --tool $"http:($stub | path basename)@($tool.version)" | str trim
 }
 
+def check-qemu [exe: string] {
+  let probe = do { ^$exe --version } | complete
+  if $probe.exit_code != 0 {
+    error make {msg: $"($exe) could not start with exit code ($probe.exit_code). ($probe.stderr | str trim)"}
+  }
+}
+
+export def system-qemu []: nothing -> bool {
+  # The Apple Silicon bundle links Hypervisor.framework symbols introduced in macOS 15.
+  match $nu.os-info.name {
+    macos => ($nu.os-info.arch == x86_64 or (^sw_vers -productVersion | split row '.' | first | into int) < 15)
+    linux => (not (is-glibc))
+    _ => false
+  }
+}
+
 export def --env qemu-lima []: nothing -> string {
   use std/util "path add"
-  let system = ($nu.os-info.name == macos and $nu.os-info.arch == x86_64) or ($nu.os-info.name == linux and not (is-glibc))
   let emulator = $"qemu-system-($nu.os-info.arch)"
-  if $system {
+  if (system-qemu) {
     for bin in [qemu-img $emulator] {
-      if (which $bin | is-empty) { error make {msg: $"Install QEMU and its firmware on this host. Missing ($bin) on PATH."} }
+      if (which $bin | is-empty) {
+        let reason = if $nu.os-info.name == macos { "Automatic QEMU setup requires Apple Silicon and macOS 15 or newer." } else { "Automatic QEMU setup requires glibc." }
+        error make {msg: $"($reason) Install QEMU with firmware and put ($bin) on PATH."}
+      }
+      check-qemu $bin
     }
   } else {
-    let dir = stub-executable qemu | path dirname
+    let image = stub-executable qemu
+    let dir = $image | path dirname
     let exe = if $nu.os-info.name == windows { $"($emulator).exe" } else { $emulator }
-    ^($dir | path join $exe) --version | ignore
+    check-qemu $image
+    check-qemu ($dir | path join $exe)
     path add $dir
   }
   stub-executable "lima"
