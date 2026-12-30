@@ -27,7 +27,7 @@ printf "%s" "$status" > "$TMPDIR/sayt-status"
 const dockerfile = '
 FROM debian:13.7-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 COPY --from=bonitao/lazybox:0.8.7@sha256:8d791aa3c9b6ee912aac18af698703a899dc007d677fa193489959c55c592bf4 /lazybox/ /opt/lazybox/
-RUN apt-get update && apt-get install -y --no-install-recommends git=1:2.47.3-0+deb13u1 libatomic1=14.2.0-19 curl=8.14.1-2+deb13u7 ca-certificates=20250419+deb13u1 procps=2:4.0.4-9 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git=1:2.47.3-0+deb13u1 libatomic1=14.2.0-19 curl=8.14.1-2+deb13u7 ca-certificates=20250419+deb13u1 nftables=1.1.3-1 procps=2:4.0.4-9 && rm -rf /var/lib/apt/lists/*
 '
 
 const hashes = {
@@ -113,7 +113,8 @@ def guest [spec, shell] {
 	^$exe ...$prefix chmod 755 /opt/bin/mise /opt/bin/nu
 	let vars = environment /workspace /output /storage/home /storage/cache /opt/bin /tmp
 	let cmd = if $spec.verb { [nu -n /opt/sayt/sayt.nu] ++ $spec.argv } else { $spec.argv }
-	execute [...$shell env -i ...$vars] $spec.extra $cmd
+	let locks = if $exe == docker { volume-locks $spec } else { [] }
+	execute [...$shell ...$locks env -i ...$vars] $spec.extra $cmd
 	let result = ^$exe ...$prefix cat /tmp/sayt-status | into int
 	if $nu.os-info.name == windows {
 		windows-output $spec.stage $shell
@@ -128,13 +129,64 @@ def guest [spec, shell] {
 	$result
 }
 
+# Lock directory inodes on the daemon. No stale host-side lock survives a stopped container.
+def volume-locks [spec] {
+	$spec.stores | columns | each {|role| [flock -n -o -E 75 $"/storage/($role)"] } | flatten
+}
+
+# Only this short-lived helper can administer the network namespace. It
+# finishes before any client input, executable or credential is staged.
+const prepare = '
+for dir in /workspace /output /storage/home /storage/cache; do
+    if [ "$(stat -c %u "$dir")" = 0 ]; then
+        chown -hRP 10001:10001 "$dir"
+    fi
+done
+nft -f - <<RULES
+table inet sayt {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        ct state established,related accept
+    }
+    chain output {
+        type filter hook output priority filter; policy drop;
+        oifname "lo" ip daddr 127.0.0.1 accept
+        oifname "lo" ip6 daddr ::1 accept
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } reject
+        ip6 daddr { 2001::/23, 2001:db8::/32, 2002::/16 } reject
+        ip6 daddr 2000::/3 accept
+        meta nfproto ipv4 accept
+    }
+}
+RULES
+while read -r key addr rest; do
+    [ "$key" = nameserver ] || continue
+    case "$addr" in *:*) family=ip6 ;; *) family=ip ;; esac
+    nft insert rule inet sayt output "$family" daddr "$addr" meta l4proto "{ tcp, udp }" th dport 53 accept
+done < /etc/resolv.conf
+'
+
 def docker [spec, name] {
 	let image = $dockerfile | ^docker build -q - | str trim
-	let mounts = $spec.stores | transpose role name | each {|v|
-		[--mount $"type=volume,src=($v.name),dst=/storage/($v.role),volume-nocopy"]
+	# Older clients hold only a host-side lock and may still own root-written data.
+	for volume in ($spec.stores | values) {
+		let owners = ^docker ps -q --filter $"volume=($volume)" | str trim
+		if ($owners | is-not-empty) { error make {msg: $"Docker volume ($volume) is in use by ($owners). Stop its sandbox before restarting."} }
+	}
+	let mounts = [home cache] | each {|role|
+		let volume = $spec.stores | get -o $role
+		let source = if $volume == null { "" } else { $"src=($volume)," }
+		[--mount $"type=volume,($source)dst=/storage/($role),volume-nocopy"]
 	} | flatten
-	^docker run -d --name $name --init ...$mounts $image sleep infinity | ignore
-	try { guest $spec [docker exec -i $name] } finally { ^docker rm -f $name | ignore }
+	let limits = [--read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g --cpu-shares 512]
+	let tmp = "rw,nosuid,nodev,uid=10001,gid=10001,mode=0700"
+	^docker run -d --rm --name $name --network bridge --init ...$limits --user 10001:10001 ...$mounts -v /workspace -v /output --tmpfs $"/tmp:($tmp),size=512m" --tmpfs $"/opt/bin:($tmp),exec" --tmpfs $"/opt/sayt:($tmp),exec" $image sleep infinity | ignore
+	try {
+		let locks = volume-locks $spec
+		^docker run --rm ...$limits --network $"container:($name)" --volumes-from $name --cap-add NET_ADMIN --cap-add CHOWN --cap-add DAC_OVERRIDE $image ...$locks sh -ec $prepare
+		guest $spec [docker exec -i $name]
+	} finally { ^docker rm -fv $name | ignore }
 }
 
 const disks = {

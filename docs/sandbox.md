@@ -71,8 +71,11 @@ always be safe to discard. System changes disappear with the guest.
 Names start with a letter or digit and contain up to 48 ASCII letters, digits,
 dots, underscores or hyphens. The physical name is
 `sayt-<backend>-<host OS>-<host arch>-<home or cache>-<name>`, for example
-`sayt-qemu-darwin-arm64-cache-tools`. Each named store has an exclusive
-nonblocking lock under `sayt/locks` in the host data directory. Windows
+`sayt-qemu-darwin-arm64-cache-tools`. Docker locks the volume directory on the daemon while the command runs.
+A second launch refuses an active volume and reports the container ID.
+Stopping the container releases the lock. Docker ignores stale host locks.
+
+Mise and QEMU take an exclusive nonblocking lock per named store under `sayt/locks` in the host data directory. Windows
 uses a lock file under `%LOCALAPPDATA%\sayt\locks`. Unix uses a directory.
 After a hard kill, check that the owner has stopped before removing a stale
 lock. Locks apply to callers
@@ -102,7 +105,25 @@ modules with the tools. Guest architectures are arm64 and amd64.
 * **Docker** builds a pinned Debian slim and Lazybox environment on the
   selected daemon, runs an ephemeral container and uses Docker-managed
   volumes. Archive transfer avoids client bind mounts. No host socket is
-  mounted.
+  mounted. Docker needs a Linux bridge, kernel support for nftables and
+  permission to run a temporary setup container. Setup applies the firewall
+  and migrates existing root-owned volumes to UID/GID 10001 before staging
+  input. Failure stops the launch.
+
+  Commands run as that unprivileged user with all capabilities dropped,
+  privilege escalation disabled and a read-only root filesystem. Writable
+  paths include the workspace, output, storage, staged tools and temporary
+  files. Limits are 512 tasks, 4 GiB memory, 512 MiB for temporary files
+  and 512 CPU shares (relative weight under contention). Volumes have no
+  disk quota.
+
+  The firewall allows loopback, configured DNS resolvers and public internet
+  destinations. It blocks unsolicited inbound connections and private,
+  link-local and shared address ranges, including typical Docker host gateways,
+  metadata services and private registries. Public endpoints can still receive
+  data, including a host or proxy reachable via a public address. All processes
+  inside one sandbox share credentials and writable storage. Use distinct
+  homes for separate trust domains.
 * **QEMU** uses Lima in plain mode with a pinned Debian 13 cloud disk,
   no host shares, SSH agent forwarding or automatic port forwarding.
   This boot path runs independently of Docker. Its system packages differ

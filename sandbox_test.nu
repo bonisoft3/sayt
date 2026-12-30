@@ -19,6 +19,34 @@ def check-output [root] {
 	}
 }
 
+def check-docker [cli, input] {
+	let store = $"test-(random chars --length 12 | str lowercase)"
+	let platform = if $nu.os-info.name == macos { if $nu.os-info.arch == aarch64 { "darwin-arm64" } else { "darwin-x86_64" } } else { $"linux-($nu.os-info.arch)" }
+	let home = $"sayt-docker-($platform)-home-($store)"
+	let args = [$cli -d $input --script sandbox.nu -- --backend docker --home $store --]
+	^docker volume create $home | ignore
+	try {
+		^$nu.current-exe ...$args sh -ec '
+			test "$(id -u)" = 10001
+			grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+			grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
+			grep -Eq "^Seccomp:[[:space:]]+2$" /proc/self/status
+			grep -Eq " / [^ ]+ ro," /proc/mounts
+			test ! -S /var/run/docker.sock
+			test "$(command -v mise)" = /opt/bin/mise
+			nu -n --version
+			if nft flush ruleset 2>/dev/null; then exit 1; fi
+			if flock -n "$HOME" true; then exit 1; fi
+			touch "$HOME/kept" "$XDG_CACHE_HOME/discard"
+			git init --bare -q /tmp/test.git
+			git daemon --reuseaddr --export-all --base-path=/tmp --listen=0.0.0.0 --detach
+			git ls-remote git://127.0.0.1/test.git
+			addr=$(hostname -i | cut -d" " -f1)
+			if timeout 2 git ls-remote "git://$addr/test.git"; then exit 1; fi'
+		^$nu.current-exe ...$args sh -ec 'test -f "$HOME/kept"; test ! -e "$XDG_CACHE_HOME/discard"'
+	} finally { ^docker volume rm $home | ignore }
+}
+
 def main [--guest: string] {
 	if $nu.os-info.name == windows and $guest != qemu { return }
 	let root = (mktemp -d | path expand)
@@ -28,6 +56,7 @@ def main [--guest: string] {
 	let direct = [$cli -d $input --script sandbox.nu -- --backend mise]
 	if $guest != null {
 		assert ($guest in [docker qemu])
+		if $guest == docker { check-docker $cli $input }
 		if $guest == qemu and $nu.os-info.name == macos and not (system-qemu) {
 			# An existing Homebrew installation must not mask a missing or misplaced bundle.
 			for tool in [qemu-img qemu-system-aarch64] {

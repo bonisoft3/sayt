@@ -94,7 +94,7 @@ def local [spec: record] {
 }
 
 def locked [backend, spec, remaining] {
-	if ($remaining | is-empty) {
+	if $backend == docker or ($remaining | is-empty) {
 		if $backend == mise { local $spec } else { sandbox-guest $backend $spec }
 	} else {
 		let parent = $spec.data | path join locks
