@@ -11,6 +11,7 @@ tool-stubs = [
     "nu.musl.toml",
     "nu.toml",
     "process-compose.toml",
+    "qemu.toml",
     "task.toml",
     "uvx.toml",
 ]
@@ -434,6 +435,41 @@ url = "https://github.com/F1bonacc1/process-compose/releases/download/v1.124.0/p
 [tools."http:process-compose.toml"."platforms.windows-x64"]
 checksum = "sha256:a77d51dcb34e3e8d2b88af372ada7ca8a62cb87f0c6af0f78834c0fd6c95e2a7"
 url = "https://github.com/F1bonacc1/process-compose/releases/download/v1.124.0/process-compose_windows_amd64.zip"
+
+[[tools."http:qemu.toml"]]
+version = "11.1.4-77"
+backend = "http:qemu.toml"
+
+[tools."http:qemu.toml".options]
+strip_components = "1"
+
+[tools."http:qemu.toml"."platforms.linux-arm64"]
+checksum = "sha256:5bf617e40e22a88c7df8dc61d16d932f7c319643a674e05b48bc57f56bc0cb32"
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-linux-aarch64-11.1.4.tar.xz"
+
+[tools."http:qemu.toml"."platforms.linux-arm64-musl"]
+checksum = "sha256:5bf617e40e22a88c7df8dc61d16d932f7c319643a674e05b48bc57f56bc0cb32"
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-linux-aarch64-11.1.4.tar.xz"
+
+[tools."http:qemu.toml"."platforms.linux-x64"]
+checksum = "sha256:e06856bdb5f8081b00527e7a9a347eb2f0a0526b0b924cd62e69930df5b6228c"
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-linux-x86_64-11.1.4.tar.xz"
+
+[tools."http:qemu.toml"."platforms.linux-x64-musl"]
+checksum = "sha256:e06856bdb5f8081b00527e7a9a347eb2f0a0526b0b924cd62e69930df5b6228c"
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-linux-x86_64-11.1.4.tar.xz"
+
+[tools."http:qemu.toml"."platforms.macos-arm64"]
+checksum = "sha256:08f981297451fcb5a588522dcf02697a798b2fb0bce565a30ebff292d6e1d66a"
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-macos-arm64-11.1.4.tar.gz"
+
+[tools."http:qemu.toml"."platforms.windows-arm64"]
+checksum = "sha256:be4e09e0933948c68e116bd26cf9784bbe6eb13ac2898f8e54b72dd87b402b10"
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-win-arm64-CLANGARM64-11.1.4.zip"
+
+[tools."http:qemu.toml"."platforms.windows-x64"]
+checksum = "sha256:302e44b89a951e6d02e9706f5fda226ed9216e8f96eb722752d8d3b916a2af2e"
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-win-x64-UCRT64-11.1.4.zip"
 
 [[tools."http:task.toml"]]
 version = "3.54.0"

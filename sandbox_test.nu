@@ -27,6 +27,13 @@ def main [--guest: string] {
 	let direct = [$cli -d $input --script sandbox.nu -- --backend mise]
 	if $guest != null {
 		assert ($guest in [docker qemu])
+		if $guest == qemu and $nu.os-info.name == macos and $nu.os-info.arch == aarch64 {
+			# An existing Homebrew installation must not mask a missing or misplaced bundle.
+			for tool in [qemu-img qemu-system-aarch64] {
+				^ln -s /usr/bin/false ($root | path join $tool)
+			}
+			$env.PATH = ($env.PATH | prepend $root)
+		}
 		let result = do {
 			^$nu.current-exe $cli -d $input --script sandbox.nu -- --backend $guest -- sh -ec '
 				test "$(stat -c %u .)" = "$(id -u)"

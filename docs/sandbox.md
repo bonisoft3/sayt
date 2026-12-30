@@ -107,12 +107,17 @@ modules with the tools. Guest architectures are arm64 and amd64.
   no host shares, SSH agent forwarding or automatic port forwarding.
   This boot path runs independently of Docker. Its system packages differ
   from the Docker image. Named roots use sparse 32 GiB ext4 disks attached
-  to the disposable VM. Install QEMU and its firmware on the host. Sayt
-  fetches Lima 2.3.2 through Mise only when you select QEMU.
+  to the disposable VM. Selecting QEMU fetches Lima through Mise. On Apple
+  Silicon, Windows and glibc Linux (2.35 or newer), Mise also installs the
+  [portable QEMU bundle](https://github.com/jzombie/lab-qemu-portable)
+  pinned in `qemu.toml`, including firmware and `qemu-img`. Only the sandbox
+  process uses this tool directory. On Intel Macs and musl Linux, install
+  QEMU and its firmware yourself and put `qemu-img` and the host
+  architecture's `qemu-system-*` executable on PATH.
 
 ### Native Windows
 
-Install the OpenSSH client and put QEMU, OpenSSH, curl and tar on PATH.
+Install the OpenSSH client and put OpenSSH, curl and tar on PATH.
 Enable Windows Hypervisor Platform for hardware acceleration. Use
 `.\saytw.ps1 --sandbox qemu test` in PowerShell. This starts a Linux
 guest directly on Windows. WSL and Docker are unnecessary.

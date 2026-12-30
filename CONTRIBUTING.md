@@ -20,7 +20,7 @@ Sayt is nushell driven by a CUE schema, launched by a small zig binary that fetc
 
 **Build plans** — `compose.nu bake` feeds validated Compose YAML to pinned Buildx, preserving `x-bake` extensions. CI fingerprinting and Depot share this path.
 
-**Tools** — `tools.nu` wraps each external tool in a `run-*` that goes through a mise tool stub: `cue.toml`, `docker.toml`, `lima.toml`, `compose.toml`, `buildx.toml`, `uvx.toml`, `nu.toml` / `nu.musl.toml`, `goreleaser.toml`, `git-cliff.toml`, `task.toml`. Pins live in the stubs and, for sayt's own build (zig, 7zip, task), in `.mise.toml` + `mise.lock`.
+**Tools** — `tools.nu` wraps each external tool in a `run-*` that goes through a mise tool stub: `cue.toml`, `docker.toml`, `lima.toml`, `qemu.toml`, `compose.toml`, `buildx.toml`, `uvx.toml`, `nu.toml` / `nu.musl.toml`, `goreleaser.toml`, `git-cliff.toml`, `task.toml`. Pins live in the stubs and, for sayt's own build (zig, 7zip, task), in `.mise.toml` + `mise.lock`.
 
 **The loop** — `loop.cue`, the `sayt:loop` package: from an app's build and test commands and its declared checks, `#Loop` emits the `.say.yaml` and `.vscode/tasks.json` the verbs read, and that `.say.yaml` is validated against `config.cue`. Pronto rosters it as `loops/sayt.cue`, so a program imports it as `pronto/loops:sayt`.
 

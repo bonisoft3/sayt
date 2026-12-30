@@ -511,7 +511,20 @@ def stub-executable [name: string] {
   run-mise which $tool.bin --tool $"http:($stub | path basename)@($tool.version)" | str trim
 }
 
-export def limactl-bin []: nothing -> string {
+export def --env qemu-lima []: nothing -> string {
+  use std/util "path add"
+  let system = ($nu.os-info.name == macos and $nu.os-info.arch == x86_64) or ($nu.os-info.name == linux and not (is-glibc))
+  let emulator = $"qemu-system-($nu.os-info.arch)"
+  if $system {
+    for bin in [qemu-img $emulator] {
+      if (which $bin | is-empty) { error make {msg: $"Install QEMU and its firmware on this host. Missing ($bin) on PATH."} }
+    }
+  } else {
+    let dir = stub-executable qemu | path dirname
+    let exe = if $nu.os-info.name == windows { $"($emulator).exe" } else { $emulator }
+    ^($dir | path join $exe) --version | ignore
+    path add $dir
+  }
   stub-executable "lima"
 }
 

@@ -1,0 +1,27 @@
+#!/usr/bin/env -S mise tool-stub
+
+bin = "qemu-img"
+version = "11.1.4-77"
+strip_components = 1
+
+[platforms.linux-arm64]
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-linux-aarch64-11.1.4.tar.xz"
+checksum = "sha256:5bf617e40e22a88c7df8dc61d16d932f7c319643a674e05b48bc57f56bc0cb32"
+
+[platforms.linux-amd64]
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-linux-x86_64-11.1.4.tar.xz"
+checksum = "sha256:e06856bdb5f8081b00527e7a9a347eb2f0a0526b0b924cd62e69930df5b6228c"
+
+[platforms.darwin-arm64]
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-macos-arm64-11.1.4.tar.gz"
+checksum = "sha256:08f981297451fcb5a588522dcf02697a798b2fb0bce565a30ebff292d6e1d66a"
+
+[platforms.windows-arm64]
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-win-arm64-CLANGARM64-11.1.4.zip"
+checksum = "sha256:be4e09e0933948c68e116bd26cf9784bbe6eb13ac2898f8e54b72dd87b402b10"
+bin = "qemu-img.exe"
+
+[platforms.windows-amd64]
+url = "https://github.com/jzombie/lab-qemu-portable/releases/download/qemu-v11.1.4-77/qemu-portable-win-x64-UCRT64-11.1.4.zip"
+checksum = "sha256:302e44b89a951e6d02e9706f5fda226ed9216e8f96eb722752d8d3b916a2af2e"
+bin = "qemu-img.exe"

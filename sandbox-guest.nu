@@ -1,4 +1,4 @@
-use tools.nu [mise-bin limactl-bin]
+use tools.nu [mise-bin qemu-lima]
 
 export def environment [work, stage, home, cache, bin, tmp] {
 	[$"HOME=($home)" $"XDG_CACHE_HOME=($cache)" $"TMPDIR=($tmp)" LANG=C.UTF-8
@@ -143,7 +143,7 @@ const disks = {
 }
 
 def qemu [spec, name] {
-	let lima = limactl-bin
+	let lima = qemu-lima
 	let known = ^$lima disk list --json | lines | each { from json | get name }
 	let volumes = $spec.stores | transpose role volume
 	for v in $volumes {
